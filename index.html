@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0d1b2a">
+<title>Rullo Suito</title>
+<style>
+/* VOICE: cruscotto da cockpit, sobrio, leggibile a un metro di distanza con il sudore negli occhi
+   IDEA: il display di un ciclocomputer gigante
+   PICTURE: il numero della potenza target e il profilo del workout con il cursore che avanza
+   COLOUR and TYPE: notte blu profondo, colori delle zone di potenza, cifre grandi in Inter Tight
+   LAYOUT: tablet orizzontale; sotto 700px colonne impilate */
+:root{--bg:#0d1b2a;--card:#14263a;--line:#23405e;--ink:#eef4fa;--mut:#8fa6bd;--acc:#4cc38a;--warn:#f2b632;--bad:#ef5b5b;
+--z1:#8a97a6;--z2:#3b82f6;--z3:#22a06b;--z4:#e2b203;--z5:#f07a1a;--z6:#e5484d;--z7:#8e4ec6}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 "Inter Tight","Segoe UI",Roboto,system-ui,sans-serif;overflow-x:clip}
+header{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 18px;border-bottom:1px solid var(--line)}
+h1{font-size:20px;margin:0}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;background:var(--card);border:1px solid var(--line);font-size:14px;color:var(--mut)}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--bad)}.dot.on{background:var(--acc)}
+main{padding:14px 18px;max-width:1280px;margin:0 auto}
+button,select,input{font:inherit;color:var(--ink)}
+button{min-height:48px;padding:0 18px;border-radius:12px;border:1px solid var(--line);background:var(--card);font-weight:600;cursor:pointer}
+button.pri{background:var(--acc);border-color:var(--acc);color:#06281a}
+button.big{min-height:64px;font-size:20px;padding:0 26px}
+button:disabled{opacity:.45}
+select,input{min-height:48px;padding:0 12px;border-radius:12px;border:1px solid var(--line);background:var(--card)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 16px}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:12px}
+.m .l{font-size:13px;color:var(--mut)}.m .v{font-size:clamp(34px,6vw,64px);font-weight:700;line-height:1.05;font-variant-numeric:tabular-nums}
+.m .v small{font-size:.35em;color:var(--mut);font-weight:600}
+.target{grid-column:span 2}.target .v{font-size:clamp(56px,11vw,120px)}
+.fig{position:relative;height:170px;margin-top:12px}.fig svg{position:absolute;inset:0;width:100%;height:100%}
+.msg{font-size:clamp(18px,2.6vw,26px);font-weight:600;margin-top:10px;min-height:1.4em}
+.mut{color:var(--mut);font-size:14px}
+.hide{display:none!important}
+table{width:100%;border-collapse:collapse;font-size:15px}td,th{padding:8px;border-bottom:1px solid var(--line);text-align:left}td.n{text-align:right;font-variant-numeric:tabular-nums}
+.warnbox{border-color:var(--warn)}
+@media(max-width:700px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.target{grid-column:span 2}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Rullo Suito</h1>
+  <div class="row">
+    <span class="pill"><span class="dot" id="dT"></span><span id="sT">Rullo non collegato</span></span>
+    <span class="pill"><span class="dot" id="dH"></span><span id="sH">Cardio non collegato</span></span>
+  </div>
+</header>
+<main>
+  <section id="setup">
+    <div class="card warnbox hide" id="nobt"><b>Bluetooth non disponibile in questa pagina.</b> Apri l'app in Chrome su Android, da un indirizzo https. Puoi comunque provarla con "Modalità demo".</div>
+    <div class="row" style="margin-top:12px">
+      <button class="pri" id="bT">Collega rullo</button>
+      <button id="bH">Collega fascia cardio</button>
+      <button id="bD">Modalità demo (senza rullo)</button>
+    </div>
+    <div class="card" style="margin-top:14px">
+      <div class="row">
+        <label>FTP rulli (W) <input id="ftp" type="number" min="80" max="500" style="width:110px"></label>
+        <label>Workout <select id="wsel" style="max-width:100%"></select></label>
+        <label>Pendenza tratti liberi <select id="grade"><option value="1">1%</option><option value="2">2%</option><option value="3" selected>3%</option><option value="4">4%</option><option value="5">5%</option></select></label>
+        <label class="row">Carica .zwo <input id="zwo" type="file" accept=".zwo,.xml"></label>
+      </div>
+      <p class="mut" id="wdesc"></p>
+      <div class="fig"><svg id="prof"></svg></div>
+      <p class="mut">L'app invia la potenza al rullo ogni secondo, così il Suito non passa mai in Stand Alone. Nei tratti liberi imposta la pendenza scelta e tu regoli lo sforzo con i rapporti. Registra l'uscita con l'Edge collegato al rullo in ANT+ come sensore di potenza.</p>
+      <div class="row"><button class="pri big" id="bStart" disabled>Inizia</button><span class="mut" id="hint">Collega il rullo o avvia la demo.</span></div>
+    </div>
+    <div class="card" style="margin-top:14px">
+      <b>Modalità manuale</b>
+      <div class="row" style="margin-top:8px">
+        <button id="mErg" disabled>ERG manuale</button>
+        <button id="mSim" disabled>Pendenza manuale</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="ride" class="hide">
+    <div class="grid">
+      <div class="card m target"><div class="l" id="tLabel">Target</div><div class="v" id="vTarget">--</div></div>
+      <div class="card m"><div class="l">Potenza (3 s)</div><div class="v" id="vPow">--<small> W</small></div></div>
+      <div class="card m"><div class="l">Cadenza</div><div class="v" id="vCad">--<small> rpm</small></div></div>
+      <div class="card m"><div class="l">Fine blocco</div><div class="v" id="vBlk">--</div></div>
+      <div class="card m"><div class="l">Cardio</div><div class="v" id="vHr">--<small> bpm</small></div></div>
+      <div class="card m"><div class="l">Tempo</div><div class="v" id="vEl">0:00</div></div>
+      <div class="card m"><div class="l">Media blocco</div><div class="v" id="vBavg">--<small> W</small></div></div>
+    </div>
+    <div class="msg" id="vMsg"></div>
+    <div class="mut" id="vNext"></div>
+    <div class="fig"><svg id="prof2"></svg></div>
+    <div class="row" style="margin-top:12px">
+      <button class="big" id="bMinus">−</button><button class="big" id="bPlus">+</button>
+      <span class="mut" id="adjLbl"></span>
+      <button class="big" id="bPause">Pausa</button>
+      <button class="big" id="bSkip">Salta blocco</button>
+      <button class="big" id="bEnd">Termina</button>
+    </div>
+  </section>
+
+  <section id="done" class="hide">
+    <div class="card" style="margin-top:14px">
+      <h2 style="margin-top:0">Riepilogo</h2>
+      <table><tbody id="sum"></tbody></table>
+      <div class="row" style="margin-top:12px"><button class="pri hide" id="bSaveFtp">Usa come FTP rulli</button><button id="bBack">Torna all'inizio</button></div>
+      <p class="mut">L'uscita la registra l'Edge: dopo la sincronizzazione con Garmin la vede anche l'app sul desktop, che ricalcola la FTP rulli dal test.</p>
+    </div>
+  </section>
+</main>
+<script>
+{
+const $ = s => document.querySelector(s);
+const store = { get(k,d){ try{ const v = localStorage.getItem('rs_'+k); return v===null?d:JSON.parse(v);}catch(e){return d;} }, set(k,v){ try{ localStorage.setItem('rs_'+k, JSON.stringify(v)); }catch(e){} } };
+const alPct = v => { const s = String(Math.round(v*100)); return /^(8|11)/.test(s) ? "all'"+s+'%' : 'al '+s+'%'; };
+
+/* ---------- workout ---------- */
+const W = (d=600) => ({t:'ramp', d, lo:0.45, hi:0.70, msg:'Riscaldamento'});
+const C = (d=420) => ({t:'ramp', d, lo:0.65, hi:0.42, msg:'Defaticamento'});
+const S = (min,p,cad,msg) => ({t:'ss', d:min*60, p, cad, msg});
+const I = (n,on,onP,off,offP,cad,msg) => ({t:'int', n, on, onP, off, offP, cad, msg});
+const F = (min,msg,grade) => ({t:'free', d:min*60, msg, grade});
+const sess = (name, desc, blocks, test) => ({name, desc, blocks, test:!!test});
+const LIB = [
+  sess("Test FTP 20' a pendenza fissa", 'Riscaldamento in ERG, poi 20 minuti al massimo sostenibile a pendenza fissa (scegli la pendenza qui sopra): regoli lo sforzo con i rapporti. FTP = 95% della media dei 20 minuti.',
+    [W(720), I(3,60,1.0,60,0.5,100,'Attivazione: 1 minuto deciso'), S(5,0.55,90,'Recupero prima del test'), F(20,'TEST: 20 minuti al massimo sostenibile. Parti controllato', 'g'), S(5,0.5,90,'Recupero'), C(300)], true),
+  sess("Recupero attivo 40'", 'Pedalata leggera sotto il 55% FTP.', [W(300), S(30,0.52,90,'Pedalata sciolta'), C(300)]),
+  ...[45,60,75,90].map(m => sess(`Fondo Z2 ${m}'`, `Fondo aerobico ${alPct(0.68)} FTP.`, [W(480), S(m-13,0.68,88,'Fondo Z2: devi riuscire a parlare'), C(300)])),
+  sess("Fondo 75' con 3x5' tempo", `Fondo con 3 tratti da 5 minuti ${alPct(0.80)}.`, [W(480), I(3,300,0.80,300,0.66,90,'Tempo: deciso ma controllato'), S(32,0.68,88,'Fondo Z2'), C(300)]),
+  ...[[4,6,0.80],[4,8,0.82],[3,12,0.83]].map(([n,m,p]) => sess(`Tempo ${n}x${m}' a 85-90 rpm`, `${n} x ${m} minuti ${alPct(p)} FTP, 4 minuti facili.`, [W(), I(n,m*60,p,240,0.60,88,'Tempo: cadenza 85-90'), C()])),
+  ...[[2,10,0.87,4],[3,10,0.88,4],[3,12,0.89,4],[2,15,0.90,5],[3,15,0.90,4],[2,20,0.90,5]].map(([n,m,p,r]) => sess(`Sweet spot ${n}x${m}'`, `${n} x ${m} minuti ${alPct(p)} FTP con ${r} minuti facili.`, [W(), I(n,m*60,p,r*60,0.55,90,'Sweet spot: impegnativo ma sostenibile'), C()])),
+  ...[[4,6,0.97,3],[4,8,0.97,4],[3,8,0.97,4],[3,10,0.98,5],[3,10,1.0,5],[3,12,1.0,5],[2,20,0.97,6],[2,20,1.0,6],[3,15,1.0,5]].map(([n,m,p,r]) => sess(`Soglia ${n}x${m}' ${alPct(p)}`, `${n} x ${m} minuti ${alPct(p)} FTP con ${r} minuti di recupero.`, [W(), S(1,0.80,95,'Ingresso progressivo'), I(n,m*60,p,r*60,0.55,92,'Soglia: ritmo costante'), C()])),
+  ...[[5,3,1.10,3],[5,3,1.12,3],[6,3,1.12,3],[4,4,1.08,4],[5,4,1.08,4]].map(([n,m,p,r]) => sess(`VO2max ${n}x${m}' ${alPct(p)}`, `${n} x ${m} minuti ${alPct(p)} FTP con ${r} minuti di recupero.`, [W(), I(2,20,1.20,40,0.55,100,'Attivazione'), I(n,m*60,p,r*60,0.50,100,'VO2max: cadenza alta'), C()])),
+  sess('VO2max 30/30 3x8', `3 serie da 8 x 30 secondi ${alPct(1.20)} FTP e 30 secondi facili.`, [W(), I(8,30,1.20,30,0.55,100,'Serie 1'), S(5,0.55,90,'Recupero'), I(8,30,1.20,30,0.55,100,'Serie 2'), S(5,0.55,90,'Recupero'), I(8,30,1.20,30,0.55,100,'Serie 3'), C()]),
+];
+/* espande in segmenti al secondo: {d, lo, hi, free, grade, cad, msg} */
+function segs(w){
+  const out = [];
+  w.blocks.forEach(b => {
+    if (b.t === 'ramp') out.push({d:b.d, lo:b.lo, hi:b.hi, cad:b.cad, msg:b.msg});
+    else if (b.t === 'ss') out.push({d:b.d, lo:b.p, hi:b.p, cad:b.cad, msg:b.msg});
+    else if (b.t === 'free') out.push({d:b.d, free:true, grade:b.grade, msg:b.msg});
+    else if (b.t === 'int') for (let i=0;i<b.n;i++){ out.push({d:b.on, lo:b.onP, hi:b.onP, cad:b.cad, msg:`${b.msg} (${i+1}/${b.n})`}); out.push({d:b.off, lo:b.offP, hi:b.offP, msg:'Recupero'}); }
+  });
+  let t = 0; out.forEach(s => { s.t0 = t; t += s.d; });
+  return out;
+}
+function parseZwo(txt){
+  const x = new DOMParser().parseFromString(txt, 'application/xml');
+  const name = (x.querySelector('name')||{}).textContent || 'Workout importato';
+  const B = [];
+  const wk = x.querySelector('workout'); if (!wk) throw new Error('File .zwo non valido');
+  for (const e of wk.children) {
+    const a = k => parseFloat(e.getAttribute(k));
+    const msg = (e.querySelector('textevent')||{getAttribute:()=>''}).getAttribute('message') || '';
+    const tag = e.tagName.toLowerCase();
+    if (tag === 'warmup' || tag === 'cooldown' || tag === 'ramp') B.push({t:'ramp', d:a('Duration'), lo:a('PowerLow'), hi:a('PowerHigh'), msg: msg || (tag==='warmup'?'Riscaldamento':tag==='cooldown'?'Defaticamento':'Rampa')});
+    else if (tag === 'steadystate') B.push({t:'ss', d:a('Duration'), p:a('Power'), cad:a('Cadence')||null, msg});
+    else if (tag === 'intervalst') B.push({t:'int', n:a('Repeat'), on:a('OnDuration'), onP:a('OnPower'), off:a('OffDuration'), offP:a('OffPower'), cad:a('Cadence')||null, msg:msg||'Ripetuta'});
+    else if (tag === 'freeride' || tag === 'maxeffort') B.push({t:'free', d:a('Duration'), msg: msg || 'Tratto libero', grade:'g'});
+  }
+  return sess(name, 'Workout importato da file .zwo.', B, /test|ftp/i.test(name));
+}
+
+/* ---------- stato ---------- */
+let ftp = store.get('ftp', null);
+let custom = null;
+let trainer = null;   /* {cp, write(bytes), demo} */
+let cur = {pow:0, cad:0, hr:0};
+let powBuf = [];
+$('#ftp').value = ftp || '';
+$('#wsel').innerHTML = LIB.map((w,i)=>`<option value="${i}">${w.name}</option>`).join('');
+$('#wsel').value = store.get('wsel', 0);
+const selected = () => custom || LIB[+$('#wsel').value] || LIB[0];
+
+function zoneColor(p){ return p < 0.56 ? 'var(--z1)' : p < 0.76 ? 'var(--z2)' : p < 0.91 ? 'var(--z3)' : p < 1.06 ? 'var(--z4)' : p < 1.21 ? 'var(--z5)' : p < 1.51 ? 'var(--z6)' : 'var(--z7)'; }
+function drawProfile(svg, w, pos){
+  const sg = segs(w), tot = sg.reduce((a,s)=>a+s.d,0);
+  const Wd = svg.clientWidth || 800, H = svg.clientHeight || 170, maxP = Math.max(1.25, ...sg.map(s=>s.free?1.05:s.hi));
+  let h = '';
+  sg.forEach(s => {
+    const x = s.t0/tot*Wd, w2 = Math.max(1, s.d/tot*Wd - 1);
+    if (s.free) { const y = H - 1.0/maxP*(H-20); h += `<rect x="${x}" y="${y}" width="${w2}" height="${H-y}" fill="var(--line)" stroke="var(--mut)" stroke-dasharray="4 3"/>`; return; }
+    const y1 = H - s.lo/maxP*(H-20), y2 = H - s.hi/maxP*(H-20);
+    h += `<polygon points="${x},${H} ${x},${y1} ${x+w2},${y2} ${x+w2},${H}" fill="${zoneColor((s.lo+s.hi)/2)}"/>`;
+  });
+  const yF = H - 1/maxP*(H-20);
+  h += `<line x1="0" x2="${Wd}" y1="${yF}" y2="${yF}" stroke="var(--ink)" stroke-dasharray="5 5" opacity=".5"/>`;
+  if (pos != null) { const px = pos/tot*Wd; h += `<line x1="${px}" x2="${px}" y1="0" y2="${H}" stroke="#fff" stroke-width="3"/>`; }
+  svg.innerHTML = h;
+}
+function showSel(){
+  const w = selected(), tot = segs(w).reduce((a,s)=>a+s.d,0);
+  $('#wdesc').textContent = `${w.desc} Durata ${Math.round(tot/60)} minuti.`;
+  drawProfile($('#prof'), w, null);
+}
+const ro = new ResizeObserver(() => { showSel(); if (run) drawProfile($('#prof2'), run.w, run.t); }); ro.observe($('#prof'));
+$('#wsel').onchange = () => { custom = null; store.set('wsel', +$('#wsel').value); showSel(); };
+$('#ftp').onchange = () => { const v = +$('#ftp').value; if (v >= 80 && v <= 500) { ftp = v; store.set('ftp', v); } updStart(); };
+$('#zwo').onchange = async e => { const f = e.target.files[0]; if (!f) return; try { custom = parseZwo(await f.text()); showSel(); } catch(err){ $('#wdesc').textContent = 'Errore: ' + err.message; } };
+
+/* ---------- Bluetooth FTMS ---------- */
+const FTMS = 0x1826, BIKE_DATA = 0x2ad2, CP = 0x2ad9;
+if (!navigator.bluetooth) $('#nobt').classList.remove('hide');
+let q = Promise.resolve();
+function cpWrite(bytes){
+  if (!trainer) return Promise.resolve();
+  if (trainer.demo) { trainer.demoCmd(bytes); return Promise.resolve(); }
+  q = q.then(() => trainer.cp.writeValueWithResponse(new Uint8Array(bytes))).catch(e => console.log('scrittura', e.message));
+  return q;
+}
+const setPower = w => { w = Math.max(0, Math.round(w)); return cpWrite([0x05, w & 255, (w >> 8) & 255]); };
+const setGrade = g => { const v = Math.round(g*100) & 0xffff; return cpWrite([0x11, 0, 0, v & 255, (v >> 8) & 255, 40, 51]); };
+function parseBike(dv){
+  const f = dv.getUint16(0, true); let o = 2;
+  if (!(f & 1)) o += 2;                 /* velocità istantanea */
+  if (f & 2) o += 2;                    /* velocità media */
+  if (f & 4) { cur.cad = dv.getUint16(o, true) / 2; o += 2; }
+  if (f & 8) o += 2;
+  if (f & 16) o += 3;
+  if (f & 32) o += 2;
+  if (f & 64) { cur.pow = dv.getInt16(o, true); o += 2; }
+  if (f & 128) o += 2;
+  if (f & 256) o += 5;
+  if ((f & 512) && !hrDev) { cur.hr = dv.getUint8(o); }
+  powBuf.push(cur.pow); if (powBuf.length > 3) powBuf.shift();
+}
+let hrDev = null;
+async function connectTrainer(){
+  try {
+    const dev = await navigator.bluetooth.requestDevice({filters:[{services:[FTMS]}]});
+    $('#sT').textContent = 'Collegamento...';
+    const go = async () => {
+      const srv = await (await dev.gatt.connect()).getPrimaryService(FTMS);
+      const cp = await srv.getCharacteristic(CP);
+      await cp.startNotifications();
+      const bd = await srv.getCharacteristic(BIKE_DATA);
+      bd.addEventListener('characteristicvaluechanged', e => parseBike(e.target.value));
+      await bd.startNotifications();
+      trainer = {cp, demo:false, dev};
+      await cpWrite([0x00]); await cpWrite([0x07]);
+      $('#dT').classList.add('on'); $('#sT').textContent = dev.name || 'Rullo collegato';
+      updStart();
+    };
+    dev.addEventListener('gattserverdisconnected', async () => {
+      $('#dT').classList.remove('on'); $('#sT').textContent = 'Rullo scollegato: riconnessione...';
+      for (let i=0;i<5;i++) { try { await go(); return; } catch(e){ await new Promise(r=>setTimeout(r,2000)); } }
+      $('#sT').textContent = 'Rullo scollegato';
+    });
+    await go();
+  } catch(e) { $('#sT').textContent = 'Rullo non collegato (' + e.message + ')'; }
+}
+async function connectHR(){
+  try {
+    const dev = await navigator.bluetooth.requestDevice({filters:[{services:['heart_rate']}]});
+    const ch = await (await (await dev.gatt.connect()).getPrimaryService('heart_rate')).getCharacteristic('heart_rate_measurement');
+    ch.addEventListener('characteristicvaluechanged', e => { const v = e.target.value; cur.hr = (v.getUint8(0) & 1) ? v.getUint16(1, true) : v.getUint8(1); });
+    await ch.startNotifications();
+    hrDev = dev; $('#dH').classList.add('on'); $('#sH').textContent = dev.name || 'Cardio collegato';
+    dev.addEventListener('gattserverdisconnected', () => { hrDev = null; $('#dH').classList.remove('on'); $('#sH').textContent = 'Cardio scollegato'; });
+  } catch(e) { $('#sH').textContent = 'Cardio non collegato (' + e.message + ')'; }
+}
+function startDemo(){
+  let tgt = 150, grade = null;
+  trainer = {demo:true, demoCmd(b){ if (b[0]===5) { tgt = b[1] | (b[2]<<8); grade = null; } if (b[0]===0x11) { grade = ((b[3] | (b[4]<<8)) << 16 >> 16) / 100; } }};
+  setInterval(() => { cur.pow = Math.round((grade == null ? tgt : (ftp||200)*(0.9+grade*0.03)) + (Math.random()-0.5)*14); cur.cad = 86 + Math.round(Math.random()*6); cur.hr = Math.round(90 + cur.pow*0.25); powBuf.push(cur.pow); if (powBuf.length>3) powBuf.shift(); }, 1000);
+  $('#dT').classList.add('on'); $('#sT').textContent = 'Demo (rullo simulato)';
+  updStart();
+}
+$('#bT').onclick = connectTrainer; $('#bH').onclick = connectHR; $('#bD').onclick = startDemo;
+function updStart(){
+  const ok = !!trainer;
+  $('#bStart').disabled = !ok || !ftp; $('#mErg').disabled = !ok; $('#mSim').disabled = !ok;
+  $('#hint').textContent = !ok ? 'Collega il rullo o avvia la demo.' : !ftp ? 'Inserisci la FTP rulli. Per il primo test va bene un valore indicativo: nel tratto di test conta solo la pendenza.' : 'Pronto.';
+}
+
+/* ---------- esecuzione ---------- */
+let run = null, wakeLock = null;
+const fmt = s => { s = Math.max(0, Math.round(s)); const m = Math.floor(s/60); return `${m}:${String(s%60).padStart(2,'0')}`; };
+async function lock(){ try { wakeLock = await navigator.wakeLock.request('screen'); } catch(e){} }
+document.addEventListener('visibilitychange', () => { if (run && document.visibilityState === 'visible') lock(); });
+function begin(w, manual){
+  run = {w, sg: segs(w), t:0, paused:false, bias:1, gradeAdj:0, rec:[], manual, mTarget: Math.round((ftp||200)*0.65), mGrade: 2, lastIdx:-1, blockSum:0, blockN:0};
+  $('#setup').classList.add('hide'); $('#done').classList.add('hide'); $('#ride').classList.remove('hide');
+  lock(); tick(true);
+  run.timer = setInterval(() => tick(false), 1000);
+}
+$('#bStart').onclick = () => begin(selected(), null);
+$('#mErg').onclick = () => begin(sess('ERG manuale','',[S(240,0.65,null,'ERG manuale: usa + e − per la potenza')]), 'erg');
+$('#mSim').onclick = () => begin(sess('Pendenza manuale','',[F(240,'Pendenza manuale: usa + e − per la pendenza', 'm')]), 'sim');
+function tick(first){
+  if (!run) return;
+  const tot = run.sg.reduce((a,s)=>a+s.d,0);
+  if (!first && !run.paused) { run.t++; run.rec.push({p:cur.pow, c:cur.cad, h:cur.hr}); }
+  if (run.t >= tot) return finish();
+  const idx = run.sg.findIndex(s => run.t >= s.t0 && run.t < s.t0 + s.d), s = run.sg[idx];
+  if (idx !== run.lastIdx) { run.lastIdx = idx; run.blockSum = 0; run.blockN = 0; }
+  if (!run.paused) { run.blockSum += cur.pow; run.blockN++; }
+  const frac = (run.t - s.t0) / s.d;
+  const gBase = s.grade === 'g' ? +$('#grade').value : s.grade === 'm' ? run.mGrade : 1;
+  if (run.paused) { if (run.t % 2 === 0 || first) setGrade(0); }
+  else if (s.free) { if (run.t % 2 === 0 || first) setGrade(gBase + run.gradeAdj); }
+  else {
+    const p = run.manual === 'erg' ? run.mTarget : (s.lo + (s.hi - s.lo) * frac) * ftp * run.bias;
+    setPower(p);
+    run.curTarget = Math.round(p);
+  }
+  $('#tLabel').textContent = s.free ? 'Pendenza (tratto libero)' : 'Potenza target';
+  $('#vTarget').innerHTML = s.free ? `${(gBase + run.gradeAdj).toFixed(1).replace('.', ',')}<small> %</small>` : `${run.curTarget}<small> W</small>`;
+  $('#vTarget').style.color = s.free ? 'var(--ink)' : zoneColor(run.curTarget / ftp);
+  const p3 = powBuf.length ? Math.round(powBuf.reduce((a,b)=>a+b,0)/powBuf.length) : 0;
+  $('#vPow').innerHTML = `${p3}<small> W</small>`;
+  $('#vCad').innerHTML = `${Math.round(cur.cad)}<small> rpm${s.cad ? ' / ' + s.cad : ''}</small>`;
+  $('#vHr').innerHTML = `${cur.hr || '--'}<small> bpm</small>`;
+  $('#vBlk').textContent = fmt(s.t0 + s.d - run.t);
+  $('#vEl').innerHTML = fmt(run.t) + (run.manual ? '' : `<small> / ${fmt(tot)}</small>`);
+  $('#vBavg').innerHTML = `${run.blockN ? Math.round(run.blockSum/run.blockN) : '--'}<small> W</small>`;
+  $('#vMsg').textContent = run.paused ? 'In pausa: resistenza al minimo' : (s.msg || '');
+  const nx = run.sg[idx+1];
+  $('#vNext').textContent = nx ? `Poi: ${nx.msg || ''} ${nx.free ? '(tratto libero)' : Math.round(nx.lo*ftp) + ' W'} per ${fmt(nx.d)}` : 'Ultimo blocco';
+  $('#adjLbl').textContent = run.manual === 'erg' ? 'Potenza ±10 W' : s.free ? 'Pendenza ±0,5%' : `Intensità ${Math.round(run.bias*100)}%`;
+  if (!run.manual) drawProfile($('#prof2'), run.w, run.t); else $('#prof2').innerHTML = '';
+}
+$('#bPlus').onclick = () => adj(+1); $('#bMinus').onclick = () => adj(-1);
+function adj(d){
+  if (!run) return;
+  const s = run.sg[run.lastIdx];
+  if (run.manual === 'erg') run.mTarget = Math.max(50, run.mTarget + d*10);
+  else if (s && s.free) { if (run.manual === 'sim') run.mGrade = Math.max(-5, Math.min(15, run.mGrade + d*0.5)); else run.gradeAdj += d*0.5; }
+  else run.bias = Math.max(0.7, Math.min(1.2, Math.round((run.bias + d*0.05)*100)/100));
+  tick(true);
+}
+$('#bPause').onclick = () => { if (!run) return; run.paused = !run.paused; $('#bPause').textContent = run.paused ? 'Riprendi' : 'Pausa'; tick(true); };
+$('#bSkip').onclick = () => { if (!run) return; const s = run.sg[run.lastIdx]; if (s) { run.t = s.t0 + s.d; tick(true); } };
+$('#bEnd').onclick = () => finish();
+function finish(){
+  if (!run) return;
+  clearInterval(run.timer); setPower(0); try { wakeLock && wakeLock.release(); } catch(e){}
+  const r = run.rec, P = r.map(x=>x.p), n = P.length;
+  const avg = n ? P.reduce((a,b)=>a+b,0)/n : 0;
+  let np = 0; if (n >= 30) { const roll = []; for (let i=29;i<n;i++){ let s=0; for (let j=i-29;j<=i;j++) s+=P[j]; roll.push(s/30); } np = Math.pow(roll.reduce((a,v)=>a+v**4,0)/roll.length, 0.25); }
+  let best20 = 0; if (n >= 1200) { let s = 0; for (let i=0;i<n;i++){ s += P[i]; if (i >= 1200) s -= P[i-1200]; if (i >= 1199) best20 = Math.max(best20, s/1200); } }
+  const hrs = r.map(x=>x.h).filter(Boolean), hr = hrs.length ? hrs.reduce((a,b)=>a+b,0)/hrs.length : 0;
+  const isTest = run.w.test && best20 > 0;
+  const rows = [['Durata', fmt(n)], ['Potenza media', Math.round(avg)+' W'], ['Potenza normalizzata', np ? Math.round(np)+' W' : 'n/d'], ['Cardio medio', hr ? Math.round(hr)+' bpm' : 'n/d'], ['Miglior 20 minuti', best20 ? Math.round(best20)+' W' : 'n/d']];
+  if (isTest) rows.push(['FTP rulli (95% dei 20 minuti)', Math.round(best20*0.95)+' W']);
+  $('#sum').innerHTML = rows.map(([a,b])=>`<tr><td>${a}</td><td class="n">${b}</td></tr>`).join('');
+  $('#bSaveFtp').classList.toggle('hide', !isTest);
+  $('#bSaveFtp').onclick = () => { ftp = Math.round(best20*0.95); store.set('ftp', ftp); $('#ftp').value = ftp; $('#bSaveFtp').textContent = 'Salvata: ' + ftp + ' W'; };
+  run = null;
+  $('#ride').classList.add('hide'); $('#done').classList.remove('hide');
+}
+$('#bBack').onclick = () => { $('#done').classList.add('hide'); $('#setup').classList.remove('hide'); showSel(); updStart(); };
+window.__rs = { get run(){ return run; }, tick };
+showSel(); updStart();
+}
+</script>
+</body>
+</html>
