@@ -14,6 +14,7 @@
 :root{--bg:#0d1b2a;--card:#14263a;--line:#23405e;--ink:#eef4fa;--mut:#8fa6bd;--acc:#4cc38a;--warn:#f2b632;--bad:#ef5b5b;
 --z1:#8a97a6;--z2:#3b82f6;--z3:#22a06b;--z4:#e2b203;--z5:#f07a1a;--z6:#e5484d;--z7:#8e4ec6}
 *{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 "Inter Tight","Segoe UI",Roboto,system-ui,sans-serif;overflow-x:clip}
 header{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 18px;border-bottom:1px solid var(--line)}
 h1{font-size:20px;margin:0}
@@ -63,6 +64,14 @@ table{width:100%;border-collapse:collapse;font-size:15px}td,th{padding:8px;borde
         <label>Workout <select id="wsel" style="max-width:100%"></select></label>
         <label>Pendenza tratti liberi <select id="grade"><option value="1">1%</option><option value="2">2%</option><option value="3" selected>3%</option><option value="4">4%</option><option value="5">5%</option></select></label>
         <label class="row">Carica .zwo <input id="zwo" type="file" accept=".zwo,.xml"></label>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <b>Intervals.icu</b>
+        <select id="isel" style="max-width:100%" hidden></select>
+        <button id="bIcu">Carica da Intervals.icu</button>
+        <span id="ikeyBox" class="row" hidden><input id="ikey" type="password" placeholder="Chiave API di Intervals.icu" autocomplete="off" style="width:260px"><button id="bIkey">Salva chiave</button></span>
+        <button id="bIkeyChg" hidden>Cambia chiave</button>
+        <span class="mut" id="imsg"></span>
       </div>
       <p class="mut" id="wdesc"></p>
       <div class="fig"><svg id="prof"></svg></div>
@@ -146,7 +155,7 @@ function segs(w){
   let t = 0; out.forEach(s => { s.t0 = t; t += s.d; });
   return out;
 }
-function parseZwo(txt){
+function parseZwo(txt, origine){
   const x = new DOMParser().parseFromString(txt, 'application/xml');
   const name = (x.querySelector('name')||{}).textContent || 'Workout importato';
   const B = [];
@@ -160,7 +169,8 @@ function parseZwo(txt){
     else if (tag === 'intervalst') B.push({t:'int', n:a('Repeat'), on:a('OnDuration'), onP:a('OnPower'), off:a('OffDuration'), offP:a('OffPower'), cad:a('Cadence')||null, msg:msg||'Ripetuta'});
     else if (tag === 'freeride' || tag === 'maxeffort') B.push({t:'free', d:a('Duration'), msg: msg || 'Tratto libero', grade:'g'});
   }
-  return sess(name, 'Workout importato da file .zwo.', B, /test|ftp/i.test(name));
+  const desc = ((x.querySelector('description')||{}).textContent || '').trim();
+  return sess(name, desc || ('Workout importato ' + (origine || 'da file .zwo') + '.'), B, /test|ftp/i.test(name));
 }
 
 /* ---------- stato ---------- */
@@ -198,6 +208,50 @@ function showSel(){
 const ro = new ResizeObserver(() => { showSel(); if (run) drawProfile($('#prof2'), run.w, run.t); }); ro.observe($('#prof'));
 $('#wsel').onchange = () => { custom = null; store.set('wsel', +$('#wsel').value); showSel(); };
 $('#ftp').onchange = () => { const v = +$('#ftp').value; if (v >= 80 && v <= 500) { ftp = v; store.set('ftp', v); } updStart(); };
+/* ---------- Intervals.icu: workout dei rulli dal calendario ---------- */
+const ICU = 'https://intervals.icu/api/v1/athlete/0';
+let icuEv = [];
+const icuKey = () => store.get('icukey', '');
+const icuGet = async (url, tipo) => {
+  const r = await fetch(ICU + url, { headers: { Authorization: 'Basic ' + btoa('API_KEY:' + icuKey()) } });
+  if (r.status === 401 || r.status === 403) throw new Error('chiave rifiutata da Intervals.icu');
+  if (!r.ok) throw new Error('Intervals.icu ha risposto ' + r.status);
+  return tipo === 'testo' ? r.text() : r.json();
+};
+const giorno = d => d.toLocaleDateString('sv');
+function icuUi(){
+  const k = !!icuKey();
+  $('#ikeyBox').hidden = k; $('#bIcu').hidden = !k; $('#bIkeyChg').hidden = !k;
+  if (!k) $('#imsg').textContent = 'La chiave è in Intervals.icu, Settings, Developer Settings. Resta salvata solo su questo dispositivo.';
+}
+async function icuCarica(id){
+  const ev = icuEv.find(e => String(e.id) === String(id)); if (!ev) return;
+  $('#imsg').textContent = 'Scarico il workout...';
+  try {
+    custom = parseZwo(await icuGet(`/events/${ev.id}/downloadzwo`, 'testo'), 'da Intervals.icu');
+    showSel(); $('#imsg').textContent = 'Caricato da Intervals.icu (' + ev.start_date_local.slice(0,10) + ').';
+  } catch(err){ $('#imsg').textContent = 'Errore: ' + err.message; }
+}
+async function icuLista(){
+  const oggi = new Date(), fine = new Date(Date.now() + 6*864e5);
+  $('#imsg').textContent = 'Leggo il calendario...';
+  try {
+    const ev = await icuGet(`/events?category=WORKOUT&oldest=${giorno(oggi)}&newest=${giorno(fine)}`);
+    icuEv = ev.filter(e => /Ride/.test(e.type || '')).sort((a,b) => a.start_date_local < b.start_date_local ? -1 : 1);
+    if (!icuEv.length) { $('#isel').hidden = true; $('#imsg').textContent = 'Nessun workout di bici nel calendario dei prossimi 7 giorni.'; return; }
+    const oggiS = giorno(oggi);
+    $('#isel').innerHTML = icuEv.map(e => { const d = e.start_date_local.slice(0,10); return `<option value="${e.id}">${d === oggiS ? 'Oggi' : d.split('-').reverse().slice(0,2).join('/')}: ${e.name}</option>`; }).join('');
+    $('#isel').hidden = false;
+    await icuCarica(icuEv[0].id);
+    if (icuEv[0].start_date_local.slice(0,10) !== oggiS) $('#imsg').textContent = 'Oggi niente in calendario: caricato il prossimo workout.';
+  } catch(err){ $('#imsg').textContent = 'Errore: ' + err.message + (err instanceof TypeError ? ' (connessione assente?)' : ''); }
+}
+$('#isel').onchange = () => icuCarica($('#isel').value);
+$('#bIcu').onclick = icuLista;
+$('#bIkey').onclick = () => { const v = $('#ikey').value.replace(/\s/g,''); if (!v) return; store.set('icukey', v); $('#ikey').value = ''; icuUi(); icuLista(); };
+$('#bIkeyChg').onclick = () => { store.set('icukey', ''); icuEv = []; $('#isel').hidden = true; icuUi(); };
+icuUi(); if (icuKey()) icuLista();
+
 $('#zwo').onchange = async e => { const f = e.target.files[0]; if (!f) return; try { custom = parseZwo(await f.text()); showSel(); } catch(err){ $('#wdesc').textContent = 'Errore: ' + err.message; } };
 
 /* ---------- Bluetooth FTMS ---------- */
