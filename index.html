@@ -67,6 +67,7 @@ table{width:100%;border-collapse:collapse;font-size:15px}td,th{padding:8px;borde
         <label>Pendenza tratti liberi <select id="grade"><option value="1">1%</option><option value="2">2%</option><option value="3" selected>3%</option><option value="4">4%</option><option value="5">5%</option></select></label>
         <label class="row"><input id="adCad" type="checkbox"> ERG tiene la cadenza a <input id="cadid" type="number" min="60" max="110" style="width:70px"> rpm</label>
         <label class="row"><input id="adHr" type="checkbox"> Limita la deriva cardiaca, FC massima nel fondo <input id="hrmax" type="number" min="100" max="190" style="width:80px"> bpm, nei blocchi oltre l'80% FTP <input id="hrq" type="number" min="100" max="200" style="width:80px"> bpm</label>
+        <label class="row"><input id="adBip" type="checkbox"> Bip negli ultimi 5 secondi di ogni step</label>
         <label class="row">Carica .zwo <input id="zwo" type="file" accept=".zwo,.xml"></label>
       </div>
       <div class="row" style="margin-top:10px">
@@ -225,6 +226,18 @@ $('#adCad').checked = ad.cad; $('#adHr').checked = ad.hr; $('#hrmax').value = ad
 $('#adCad').onchange = () => { ad.cad = $('#adCad').checked; store.set('adcad', ad.cad); };
 $('#adHr').onchange = () => { ad.hr = $('#adHr').checked; store.set('adhr', ad.hr); };
 $('#hrmax').onchange = () => { const v = +$('#hrmax').value; if (v >= 100 && v <= 190) { ad.hrMax = v; store.set('hrmax', v); } };
+ad.bip = store.get('adbip', true); $('#adBip').checked = ad.bip;
+$('#adBip').onchange = () => { ad.bip = $('#adBip').checked; store.set('adbip', ad.bip); if (ad.bip) bip(880, 120); };
+/* bip con Web Audio: l'audio si sblocca solo dopo un tocco, quindi si attiva su "Avvia" (o sulla casella) */
+let actx = null;
+function audioOn(){ try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); } catch(e){} }
+function bip(f, ms){
+  if (!ad.bip) return; audioOn(); if (!actx) return;
+  try { const t0 = actx.currentTime, o = actx.createOscillator(), g = actx.createGain();
+    o.type = 'sine'; o.frequency.value = f;
+    g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.6, t0 + 0.01); g.gain.setValueAtTime(0.6, t0 + ms / 1000 - 0.03); g.gain.exponentialRampToValueAtTime(0.0001, t0 + ms / 1000);
+    o.connect(g); g.connect(actx.destination); o.start(t0); o.stop(t0 + ms / 1000 + 0.02); } catch(e){}
+}
 $('#hrq').onchange = () => { const v = +$('#hrq').value; if (v >= 100 && v <= 200) { ad.hrQ = v; store.set('hrq', v); } };
 $('#ftp').onchange = () => { const v = +$('#ftp').value; if (v >= 80 && v <= 500) { ftp = v; store.set('ftp', v); } updStart(); };
 /* ---------- Intervals.icu: workout dei rulli dal calendario ---------- */
@@ -416,7 +429,7 @@ function begin(w, manual){
   run = {w, sg: segs(w), t:0, paused:false, bias:1, gradeAdj:0, rec:[], manual, mTarget: Math.round((ftp||200)*0.65), mGrade: 2, lastIdx:-1, blockSum:0, blockN:0, offN:0, cadF:1, hf:{step:0, max:0, over:0, under:0, last:-999}, hq:{step:0, max:0, over:0, under:0, last:-999}};
   ctl.altri = 0; ctl.conferme = 0; ctl.alarm = null; ctlShow();
   $('#setup').classList.add('hide'); $('#done').classList.add('hide'); $('#ride').classList.remove('hide');
-  lock(); tick(true);
+  lock(); audioOn(); tick(true);
   run.timer = setInterval(() => tick(false), 1000);
 }
 $('#bStart').onclick = () => begin(selected(), null);
@@ -428,7 +441,9 @@ function tick(first){
   if (!first && !run.paused) { run.t++; run.rec.push({p:cur.pow, c:cur.cad, h:cur.hr, v:cur.spd, ts:Date.now(), s:run.lastIdx}); }   // s = blocco in corso nel secondo appena finito
   if (run.t >= tot) return finish();
   const idx = run.sg.findIndex(s => run.t >= s.t0 && run.t < s.t0 + s.d), s = run.sg[idx];
-  if (idx !== run.lastIdx) { run.lastIdx = idx; run.blockSum = 0; run.blockN = 0; }
+  if (idx !== run.lastIdx) { if (!first && run.lastIdx >= 0 && !run.manual) bip(1320, 450); run.lastIdx = idx; run.blockSum = 0; run.blockN = 0; }
+  // ultimi 5 secondi dello step: un bip corto al secondo, poi un bip lungo e piu acuto al cambio
+  if (!first && !run.paused && !run.manual && idx < run.sg.length - 1) { const rem = s.t0 + s.d - run.t; if (rem >= 1 && rem <= 5 && s.d > 10) bip(880, 120); }
   if (!run.paused) { run.blockSum += cur.pow; run.blockN++; }
   const frac = (run.t - s.t0) / s.d;
   const gBase = s.grade === 'g' ? +$('#grade').value : s.grade === 'm' ? run.mGrade : 1;
