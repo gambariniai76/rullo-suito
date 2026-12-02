@@ -678,6 +678,9 @@ $('#bBack').onclick = () => { lastFitUi(); $('#done').classList.add('hide'); $('
 window.__rs = { get run(){ return run; }, get cur(){ return cur; }, tick, ctl, sent, onStatus, onCpResponse, setPower, setGrade };
 showSel(); updStart();
 }
+/* offline: il service worker (sw.js, nel repository accanto a index.html) tiene una copia dell'app sul tablet.
+   Solo sul sito pubblicato: aperta da file o dal PC non serve. */
+if ('serviceWorker' in navigator && location.hostname.endsWith('github.io')) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
 </body>
 </html>
