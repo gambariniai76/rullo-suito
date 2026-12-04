@@ -236,14 +236,21 @@ $('#hrmax').onchange = () => { const v = +$('#hrmax').value; if (v >= 100 && v <
 ad.bip = store.get('adbip', true); $('#adBip').checked = ad.bip;
 $('#adBip').onchange = () => { ad.bip = $('#adBip').checked; store.set('adbip', ad.bip); if (ad.bip) bip(880, 120); };
 /* bip con Web Audio: l'audio si sblocca solo dopo un tocco, quindi si attiva su "Avvia" (o sulla casella) */
-let actx = null;
-function audioOn(){ try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); } catch(e){} }
-function bip(f, ms){
-  if (!ad.bip) return; audioOn(); if (!actx) return;
-  try { const t0 = actx.currentTime, o = actx.createOscillator(), g = actx.createGain();
+/* l'audio resta acceso solo per la durata del bip: un canale audio sempre aperto (per esempio verso una cassa
+   Bluetooth collegata al tablet) occupa la radio e può far cadere il collegamento con il rullo */
+let actx = null, audioT = null;
+function audioPausa(ms){ clearTimeout(audioT); audioT = setTimeout(() => { try { actx && actx.state === 'running' && actx.suspend(); } catch(e){} }, ms); }
+function audioOn(){ try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); audioPausa(400); } catch(e){} }
+async function bip(f, ms){
+  if (!ad.bip) return;
+  try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); } catch(e){ return; }
+  clearTimeout(audioT);
+  try { if (actx.state !== 'running') await actx.resume();
+    const t0 = actx.currentTime, o = actx.createOscillator(), g = actx.createGain();
     o.type = 'sine'; o.frequency.value = f;
     g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.6, t0 + 0.01); g.gain.setValueAtTime(0.6, t0 + ms / 1000 - 0.03); g.gain.exponentialRampToValueAtTime(0.0001, t0 + ms / 1000);
-    o.connect(g); g.connect(actx.destination); o.start(t0); o.stop(t0 + ms / 1000 + 0.02); } catch(e){}
+    o.connect(g); g.connect(actx.destination); o.start(t0); o.stop(t0 + ms / 1000 + 0.02);
+    audioPausa(ms + 250); } catch(e){}
 }
 $('#hrq').onchange = () => { const v = +$('#hrq').value; if (v >= 100 && v <= 200) { ad.hrQ = v; store.set('hrq', v); } };
 $('#ftp').onchange = () => { const v = +$('#ftp').value; if (v >= 80 && v <= 500) { ftp = v; store.set('ftp', v); } updStart(); };
@@ -296,12 +303,33 @@ $('#zwo').onchange = async e => { const f = e.target.files[0]; if (!f) return; t
 /* ---------- Bluetooth FTMS ---------- */
 const FTMS = 0x1826, BIKE_DATA = 0x2ad2, CP = 0x2ad9, STATUS = 0x2ada;
 if (!navigator.bluetooth) $('#nobt').classList.remove('hide');
-let q = Promise.resolve();
+/* collegamento: stato, scollegamenti della seduta e tempo senza collegamento */
+const conn = { ok: false, drops: 0, downSince: 0, downTot: 0, gen: 0, retry: false };
+const attendi = ms => new Promise(r => setTimeout(r, ms));
+const entro = (p, ms, txt) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(txt)), ms))]);
+const linkOk = () => !trainer || trainer.demo || conn.ok;
+/* coda dei comandi: uno alla volta; un nuovo target sostituisce quello ancora in attesa, così con la radio
+   lenta la coda non si allunga e il rullo riceve sempre l'ultimo valore. Se il rullo non risponde in 3 s si va avanti. */
+let cpQueue = [], cpBusy = false;
+const isTarget = b => b[0] === 0x05 || b[0] === 0x11;
 function cpWrite(bytes){
   if (!trainer) return Promise.resolve();
   if (trainer.demo) { trainer.demoCmd(bytes); return Promise.resolve(); }
-  q = q.then(() => trainer.cp.writeValueWithResponse(new Uint8Array(bytes))).catch(e => console.log('scrittura', e.message));
-  return q;
+  if (!conn.ok) return Promise.resolve();   // scollegato: alla riconnessione si rimanda l'ultimo target
+  return new Promise(res => {
+    if (isTarget(bytes)) cpQueue = cpQueue.filter(x => { if (isTarget(x.b)) { x.res(); return false; } return true; });
+    cpQueue.push({b: bytes, res}); cpPump();
+  });
+}
+async function cpPump(){
+  if (cpBusy) return; cpBusy = true;
+  while (cpQueue.length) {
+    const x = cpQueue.shift();
+    try { if (conn.ok) await entro(trainer.cp.writeValueWithResponse(new Uint8Array(x.b)), 3000, 'nessuna risposta in 3 s'); }
+    catch(e){ console.log('scrittura', e.message); }
+    x.res();
+  }
+  cpBusy = false;
 }
 /* ---------- controllo del rullo: chi lo comanda? ----------
    Il rullo risponde a ogni comando (0x80, comando, esito) e, se espone lo stato FTMS (0x2ADA),
@@ -374,33 +402,53 @@ async function connectTrainer(){
   try {
     const dev = await navigator.bluetooth.requestDevice({filters:[{services:[FTMS]}]});
     $('#sT').textContent = 'Collegamento...';
-    const go = async () => {
-      const srv = await (await dev.gatt.connect()).getPrimaryService(FTMS);
-      const cp = await srv.getCharacteristic(CP);
+    // gen: ogni tentativo ha un numero; un tentativo superato da uno nuovo si ferma e non aggiunge ascoltatori doppi
+    const go = async gen => {
+      const vivo = () => { if (gen !== conn.gen) throw new Error('tentativo superato'); };
+      const srv = await (await dev.gatt.connect()).getPrimaryService(FTMS); vivo();
+      const cp = await srv.getCharacteristic(CP); vivo();
       cp.addEventListener('characteristicvaluechanged', e => onCpResponse(e.target.value));
-      await cp.startNotifications();
+      await cp.startNotifications(); vivo();
       ctl.level = 'wait'; ctl.status = false; ctlShow();
       try {   // stato FTMS: facoltativo, non tutti i rulli lo espongono
         const st = await srv.getCharacteristic(STATUS);
         st.addEventListener('characteristicvaluechanged', e => onStatus(e.target.value));
         await st.startNotifications();
       } catch(e) { ctl.level = 'warn'; ctl.msg = 'il rullo non segnala i comandi altrui: vale solo l\'avviso sulla potenza'; }
-      const bd = await srv.getCharacteristic(BIKE_DATA);
+      vivo();
+      const bd = await srv.getCharacteristic(BIKE_DATA); vivo();
       bd.addEventListener('characteristicvaluechanged', e => parseBike(e.target.value));
-      await bd.startNotifications();
-      trainer = {cp, demo:false, dev};
+      await bd.startNotifications(); vivo();
+      trainer = {cp, demo:false, dev}; conn.ok = true; cpQueue = [];
+      if (conn.downSince) { conn.downTot += Date.now() - conn.downSince; conn.downSince = 0; }
       ctl.richiesta = Date.now(); await cpWrite([0x00]); await cpWrite([0x07]); ctlShow();
-      if (sent.mode) resend();   // dopo una riconnessione rimanda l'ultimo target
-      $('#dT').classList.add('on'); $('#sT').textContent = dev.name || 'Rullo collegato';
+      if (sent.mode) resend();   // dopo una riconnessione rimanda subito l'ultimo target
+      $('#dT').classList.add('on'); $('#sT').textContent = (dev.name || 'Rullo collegato') + (conn.drops ? ` (scollegamenti: ${conn.drops})` : '');
       updStart();
     };
-    dev.addEventListener('gattserverdisconnected', async () => {
-      $('#dT').classList.remove('on'); $('#sT').textContent = 'Rullo scollegato: riconnessione...';
-      ctl.level = 'wait'; ctlShow();
-      for (let i=0;i<5;i++) { try { await go(); return; } catch(e){ await new Promise(r=>setTimeout(r,2000)); } }
-      $('#sT').textContent = 'Rullo scollegato';
+    // Riconnessione: durante la seduta riprova finché ci riesce (attese da 1 a 10 s, ogni tentativo al massimo 15 s);
+    // fuori dalla seduta si ferma dopo 10 tentativi.
+    const riconnetti = async () => {
+      if (conn.retry) return; conn.retry = true;
+      for (let n = 1, wait = 1000; !conn.ok && (run || n <= 10); n++) {
+        $('#sT').textContent = `Rullo scollegato: riconnessione (tentativo ${n})...`;
+        const gen = ++conn.gen;
+        try { await entro(go(gen), 15000, 'tempo scaduto'); break; }
+        catch(e) { console.log('riconnessione', n, e.message); conn.gen++; try { if (!conn.ok) dev.gatt.disconnect(); } catch(_){} }
+        await attendi(wait); wait = Math.min(wait * 2, 10000);
+      }
+      conn.retry = false;
+      if (!conn.ok) $('#sT').textContent = 'Rullo scollegato: tocca "Collega rullo"';
+    };
+    dev.addEventListener('gattserverdisconnected', () => {
+      if (trainer && trainer.dev !== dev) return;   // un vecchio rullo sostituito da un nuovo collegamento
+      if (conn.ok) { conn.ok = false; conn.drops++; conn.downSince = Date.now(); console.log('[collegamento] rullo scollegato alle', ora()); }
+      cpQueue.forEach(x => x.res()); cpQueue = [];
+      cur.pow = 0; cur.cad = 0; cur.spd = 0; powBuf = [];   // niente valori vecchi ripetuti nel file mentre manca il rullo
+      $('#dT').classList.remove('on'); ctl.level = 'wait'; ctlShow();
+      riconnetti();
     });
-    await go();
+    conn.gen++; await go(conn.gen);
   } catch(e) { $('#sT').textContent = 'Rullo non collegato (' + e.message + ')'; }
 }
 async function connectHR(){
@@ -435,6 +483,7 @@ document.addEventListener('visibilitychange', () => { if (run && document.visibi
 function begin(w, manual){
   run = {w, sg: segs(w), t:0, paused:false, bias:1, gradeAdj:0, rec:[], manual, mTarget: Math.round((ftp||200)*0.65), mGrade: 2, lastIdx:-1, blockSum:0, blockN:0, offN:0, cadF:1, hf:{step:0, max:0, over:0, under:0, last:-999}, hq:{step:0, max:0, over:0, under:0, last:-999}};
   ctl.altri = 0; ctl.conferme = 0; ctl.alarm = null; ctlShow();
+  conn.drops = 0; conn.downTot = 0; conn.downSince = conn.ok ? 0 : Date.now();
   $('#setup').classList.add('hide'); $('#done').classList.add('hide'); $('#ride').classList.remove('hide');
   lock(); audioOn(); tick(true);
   run.timer = setInterval(() => tick(false), 1000);
@@ -461,7 +510,7 @@ function tick(first){
   // FC oltre il limite per 20 s -> un gradino in meno (3% di potenza o 0,5% di pendenza), al massimo 7, uno ogni 30 s;
   // FC sotto il limite di 6 bpm per 60 s -> un gradino recuperato.
   const hk = fondo ? 'hf' : 'hq', hrLim = fondo ? ad.hrMax : ad.hrQ;
-  if (!first) {
+  if (!first && linkOk()) {
     const L = run[hk];
     if (ad.hr && cur.hr > 0 && !run.paused && !run.w.test) {
       L.over = cur.hr > hrLim ? L.over + 1 : 0;
@@ -503,7 +552,8 @@ function tick(first){
   if (!first) run.offN = ergOn && Math.abs(p3 - run.curTarget) > Math.max(15, run.curTarget*0.1) ? run.offN + 1 : 0;
   const wEl = $('#vWarn');
   wEl.hidden = run.offN < 15;
-  if (!wEl.hidden) wEl.textContent = `Il rullo non segue il target (${p3} W invece di ${run.curTarget} W da ${run.offN} s): forse lo comanda anche un altro dispositivo (Edge, Forerunner).`;
+  if (!linkOk()) { wEl.hidden = false; wEl.textContent = `Rullo scollegato da ${fmt((Date.now() - conn.downSince) / 1000)}: riconnessione in corso (scollegamenti in questa seduta: ${conn.drops}).`; }
+  else if (!wEl.hidden) wEl.textContent = `Il rullo non segue il target (${p3} W invece di ${run.curTarget} W da ${run.offN} s): forse lo comanda anche un altro dispositivo (Edge, Forerunner).`;
   else if (ctl.alarm) { wEl.hidden = false; wEl.textContent = 'Attenzione: ' + ctl.alarm + '. Scollega il Suito come smart trainer da quel dispositivo (va bene solo come sensore di potenza e cadenza).'; }
   $('#vMsg').textContent = run.paused ? 'In pausa: resistenza al minimo' : (s.msg || '');
   const nx = run.sg[idx+1];
@@ -649,6 +699,7 @@ function finish(){
   if (run.hf.max) rows.push(['Riduzione massima per deriva cardiaca nel fondo', '-' + 3*run.hf.max + '% (FC oltre ' + ad.hrMax + ' bpm)']);
   if (run.hq.max) rows.push(['Riduzione massima per FC nei blocchi di qualità', '-' + 3*run.hq.max + '% (FC oltre ' + ad.hrQ + ' bpm)']);
   if (trainer && !trainer.demo) rows.push(['Controllo del rullo', ctl.altri ? `${ctl.altri} comandi da un altro dispositivo` : ctl.status && ctl.conferme ? `solo Rullo Suito (${ctl.conferme} comandi confermati dal rullo)` : 'nessun comando altrui segnalato']);
+  if (trainer && !trainer.demo) { const giu = conn.downTot + (conn.downSince ? Date.now() - conn.downSince : 0); rows.push(['Collegamento del rullo', conn.drops ? `${conn.drops} ${conn.drops === 1 ? "scollegamento" : "scollegamenti"}, ${fmt(giu / 1000)} senza collegamento` : 'stabile, nessuno scollegamento']); }
   if (isTest) { rows.push(['Miglior 8 minuti', Math.round(best8)+' W']); rows.push(['FTP rulli (90% del miglior 8 minuti)', Math.round(best8*0.90)+' W']); }
   $('#sum').innerHTML = rows.map(([a,b])=>`<tr><td>${a}</td><td class="n">${b}</td></tr>`).join('');
   $('#bSaveFtp').classList.toggle('hide', !isTest);
@@ -675,7 +726,7 @@ function finish(){
   $('#ride').classList.add('hide'); $('#done').classList.remove('hide');
 }
 $('#bBack').onclick = () => { lastFitUi(); $('#done').classList.add('hide'); $('#setup').classList.remove('hide'); showSel(); updStart(); };
-window.__rs = { get run(){ return run; }, get cur(){ return cur; }, tick, ctl, sent, onStatus, onCpResponse, setPower, setGrade };
+window.__rs = { get run(){ return run; }, get cur(){ return cur; }, tick, ctl, sent, conn, cpWrite, get cpQueue(){ return cpQueue; }, onStatus, onCpResponse, setPower, setGrade };
 showSel(); updStart();
 }
 /* offline: il service worker (sw.js, nel repository accanto a index.html) tiene una copia dell'app sul tablet.
