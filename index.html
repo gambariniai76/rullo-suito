@@ -97,6 +97,7 @@ table{width:100%;border-collapse:collapse;font-size:15px}td,th{padding:8px;borde
         <button id="mErg" disabled>ERG manuale</button>
         <button id="mSim" disabled>Pendenza manuale</button>
       </div>
+      <details id="lastSum" hidden style="margin-top:10px"><summary></summary><table><tbody></tbody></table></details>
     </div>
   </section>
 
@@ -149,7 +150,14 @@ const C = (d=420) => ({t:'ramp', d, lo:0.65, hi:0.42, msg:'Defaticamento'});
 const S = (min,p,cad,msg) => ({t:'ss', d:min*60, p, cad, msg});
 const I = (n,on,onP,off,offP,cad,msg) => ({t:'int', n, on, onP, off, offP, cad, msg});
 const F = (min,msg,grade) => ({t:'free', d:min*60, msg, grade});
-const sess = (name, desc, blocks, test) => ({name, desc, blocks, test:!!test});
+// riscaldamento e defaticamento non superano mai la parte centrale (nel recupero attivo la rampa standard arrivava al 70%)
+const tetto = blocks => {
+  if (blocks.some(b => b.t === 'free')) return blocks;
+  const mid = blocks.filter(b => b.t === 'ss' || b.t === 'int'); if (!mid.length) return blocks;
+  const top = Math.max(...mid.map(b => b.t === 'ss' ? b.p : b.onP));
+  return blocks.map(b => b.msg === 'Riscaldamento' && b.t === 'ramp' ? {...b, hi: Math.min(b.hi, top)} : b.msg === 'Defaticamento' && b.t === 'ramp' ? {...b, lo: Math.min(b.lo, top)} : b);
+};
+const sess = (name, desc, blocks, test) => ({name, desc, blocks: tetto(blocks), test:!!test});
 const LIB = [
   sess("Test FTP Carmichael 8+8 a pendenza fissa", 'Riscaldamento in ERG, poi due sforzi di 8 minuti al massimo sostenibile a pendenza fissa (scegli la pendenza qui sopra), con 10 minuti facili in mezzo: regoli lo sforzo con i rapporti. FTP = 90% della potenza media del migliore dei due.',
     [W(720), ...[1,2,3].flatMap(k => [F(1,`Attivazione ${k}/3: 1 minuto deciso a sensazione, cadenza 100+`,'g'), S(1,0.5,90,'Recupero')]), S(5,0.55,90,'Recupero prima del test'), F(8,'TEST 1: 8 minuti al massimo sostenibile. Parti controllato', 'g'), S(10,0.5,90,'Recupero: 10 minuti facili'), F(8,'TEST 2: 8 minuti al massimo sostenibile. Prova a fare meglio del primo', 'g'), S(5,0.5,90,'Recupero'), C(300)], true),
@@ -683,6 +691,10 @@ function saveFit(bytes, name){
 }
 window.__fit = { buildFit, fitCrc };
 function lastFitUi(){
+  // riepilogo dell'ultima seduta: resta salvato sul dispositivo fino alla seduta successiva
+  const ls = store.get('lastsum', null), d = $('#lastSum');
+  d.hidden = !ls;
+  if (ls) { d.querySelector('summary').textContent = `Riepilogo dell'ultima seduta (${ls.quando}, ${ls.nome})`; d.querySelector('tbody').innerHTML = ls.rows.map(([a,b])=>`<tr><td>${a}</td><td class="n">${b}</td></tr>`).join(''); }
   const lf = store.get('lastfit', null), b = $('#bLastFit');
   b.hidden = !lf; if (!lf) return;
   b.textContent = 'Scarica il file dell\'ultima seduta (' + lf.name.replace('rulli-','').replace('.fit','') + ')';
@@ -705,6 +717,7 @@ function finish(){
   if (trainer && !trainer.demo) rows.push(['Controllo del rullo', ctl.altri ? `${ctl.altri} comandi da un altro dispositivo` : ctl.status && ctl.conferme ? `solo Rullo Suito (${ctl.conferme} comandi confermati dal rullo)` : 'nessun comando altrui segnalato']);
   if (trainer && !trainer.demo) { const giu = conn.downTot + (conn.downSince ? Date.now() - conn.downSince : 0); rows.push(['Collegamento del rullo', conn.drops ? (conn.log.filter(x => x.t != null).map(x => `al ${fmt(x.t)} (${x.cad ? 'pedalavi a ' + x.cad + ' rpm, ' + x.pow + ' W' : 'pedali fermi'})`).join(', ') + ': ') + `${conn.drops} ${conn.drops === 1 ? "scollegamento" : "scollegamenti"}, ${fmt(giu / 1000)} senza collegamento` : 'stabile, nessuno scollegamento']); }
   if (isTest) { rows.push(['Miglior 8 minuti', Math.round(best8)+' W']); rows.push(['FTP rulli (90% del miglior 8 minuti)', Math.round(best8*0.90)+' W']); }
+  if (n >= 60) store.set('lastsum', {quando: new Date(r[0].ts).toLocaleString('it-IT', {day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit'}), nome: run.manual ? 'modalità manuale' : run.w.name, rows});
   $('#sum').innerHTML = rows.map(([a,b])=>`<tr><td>${a}</td><td class="n">${b}</td></tr>`).join('');
   $('#bSaveFtp').classList.toggle('hide', !isTest);
   if (r.length >= 60) {
