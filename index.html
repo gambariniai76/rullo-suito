@@ -223,6 +223,8 @@ function parseZwo(txt, origine){
 }
 
 /* ---------- stato ---------- */
+// 10/12: passaggio una tantum della FTP da 158 a 190; un valore diverso, o cambiato dopo, non si tocca
+if (!store.get('ftp190', false)) { if (store.get('ftp', null) === 158) store.set('ftp', 190); store.set('ftp190', true); }
 let ftp = store.get('ftp', null);
 let custom = null;
 let trainer = null;   /* {cp, write(bytes), demo} */
