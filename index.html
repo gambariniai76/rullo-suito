@@ -151,13 +151,26 @@ const S = (min,p,cad,msg) => ({t:'ss', d:min*60, p, cad, msg});
 const I = (n,on,onP,off,offP,cad,msg) => ({t:'int', n, on, onP, off, offP, cad, msg});
 const F = (min,msg,grade) => ({t:'free', d:min*60, msg, grade});
 // riscaldamento e defaticamento non superano mai la parte centrale (nel recupero attivo la rampa standard arrivava al 70%)
+// vale anche per i workout importati: riconosce riscaldamento e defaticamento dal nome oppure come rampa iniziale o finale
 const tetto = blocks => {
   if (blocks.some(b => b.t === 'free')) return blocks;
-  const mid = blocks.filter(b => b.t === 'ss' || b.t === 'int'); if (!mid.length) return blocks;
-  const top = Math.max(...mid.map(b => b.t === 'ss' ? b.p : b.onP));
-  return blocks.map(b => b.msg === 'Riscaldamento' && b.t === 'ramp' ? {...b, hi: Math.min(b.hi, top)} : b.msg === 'Defaticamento' && b.t === 'ramp' ? {...b, lo: Math.min(b.lo, top)} : b);
+  const bordo = (b, i) => (b.t === 'ramp' && (i === 0 || i === blocks.length - 1)) || (b.t !== 'int' && /riscald|defatic|warm|cool/i.test(b.msg || ''));
+  const mid = blocks.filter((b, i) => !bordo(b, i)); if (!mid.length) return blocks;
+  const top = Math.max(...mid.map(b => b.t === 'ss' ? b.p : b.t === 'int' ? b.onP : Math.max(b.lo, b.hi)));
+  return blocks.map((b, i) => !bordo(b, i) ? b : b.t === 'ss' ? {...b, p: Math.min(b.p, top)} : {...b, lo: Math.min(b.lo, top), hi: Math.min(b.hi, top)});
 };
-const sess = (name, desc, blocks, test) => ({name, desc, blocks: tetto(blocks), test:!!test});
+// l'ultimo riposo si fonde con il defaticamento in un blocco unico (10/12): 2' + 5' = 7', la seduta non si accorcia
+const fondiUltimoRiposo = blocks => {
+  const defat = i => { const b = blocks[i]; return b && i > 0 && ((b.t === 'ramp' && i === blocks.length - 1) || ((b.t === 'ss' || b.t === 'ramp') && /defatic|cool/i.test(b.msg || ''))); };
+  const riposo = b => b.t === 'ss' && /^recupero/i.test(b.msg || '');
+  return blocks.map((b, i) => {
+    if (defat(i + 1)) return riposo(b) && i > 0 ? null : b.t === 'int' ? {...b, fine:true} : b;
+    if (!defat(i)) return b;
+    const a = blocks[i-1], extra = a.t === 'int' ? a.off : riposo(a) && i > 1 ? a.d : 0;
+    return {...b, d: b.d + extra};
+  }).filter(Boolean);
+};
+const sess = (name, desc, blocks, test) => ({name, desc, blocks: fondiUltimoRiposo(tetto(blocks)), test:!!test});
 const LIB = [
   sess("Test FTP Carmichael 8+8 a pendenza fissa", 'Riscaldamento in ERG, poi due sforzi di 8 minuti al massimo sostenibile a pendenza fissa (scegli la pendenza qui sopra), con 10 minuti facili in mezzo: regoli lo sforzo con i rapporti. FTP = 90% della potenza media del migliore dei due.',
     [W(720), ...[1,2,3].flatMap(k => [F(1,`Attivazione ${k}/3: 1 minuto deciso a sensazione, cadenza 100+`,'g'), S(1,0.5,90,'Recupero')]), S(5,0.55,90,'Recupero prima del test'), F(8,'TEST 1: 8 minuti al massimo sostenibile. Parti controllato', 'g'), S(10,0.5,90,'Recupero: 10 minuti facili'), F(8,'TEST 2: 8 minuti al massimo sostenibile. Prova a fare meglio del primo', 'g'), S(5,0.5,90,'Recupero'), C(300)], true),
@@ -179,7 +192,7 @@ function segs(w){
     if (b.t === 'ramp') out.push({d:b.d, lo:b.lo, hi:b.hi, cad:b.cad, msg:b.msg});
     else if (b.t === 'ss') out.push({d:b.d, lo:b.p, hi:b.p, cad:b.cad, msg:b.msg});
     else if (b.t === 'free') out.push({d:b.d, free:true, grade:b.grade, msg:b.msg});
-    else if (b.t === 'int') for (let i=0;i<b.n;i++){ out.push({d:b.on, lo:b.onP, hi:b.onP, cad:b.cad, msg:`${b.msg} (${i+1}/${b.n})`}); out.push({d:b.off, lo:b.offP, hi:b.offP, msg:'Recupero'}); }
+    else if (b.t === 'int') for (let i=0;i<b.n;i++){ out.push({d:b.on, lo:b.onP, hi:b.onP, cad:b.cad, msg:`${b.msg} (${i+1}/${b.n})`}); if (!(b.fine && i === b.n - 1)) out.push({d:b.off, lo:b.offP, hi:b.offP, msg:'Recupero'}); }
   });
   const pMin = ftp ? W_MIN / ftp : 0;
   let t = 0; out.forEach(s => { if (!s.free) { s.lo = Math.max(s.lo, pMin); s.hi = Math.max(s.hi, pMin); } s.t0 = t; t += s.d; });
