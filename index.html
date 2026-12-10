@@ -67,6 +67,7 @@ table{width:100%;border-collapse:collapse;font-size:15px}td,th{padding:8px;borde
       <button id="bH">Collega fascia cardio</button>
       <button id="bD">Modalità demo (senza rullo)</button>
     </div>
+    <p class="mut" id="autoMsg" hidden></p>
     <div class="card" style="margin-top:14px">
       <div class="row">
         <label>FTP rulli (W) <input id="ftp" type="number" min="80" max="500" style="width:110px"></label>
@@ -98,6 +99,11 @@ table{width:100%;border-collapse:collapse;font-size:15px}td,th{padding:8px;borde
         <button id="mSim" disabled>Pendenza manuale</button>
       </div>
       <details id="lastSum" hidden style="margin-top:10px"><summary></summary><table><tbody></tbody></table></details>
+    </div>
+    <div class="card" id="calBox" style="margin-top:14px" hidden>
+      <b>Calibrazione del rullo</b>
+      <p class="mut" id="calMsg"></p>
+      <div class="row"><button id="bCal">Calibra rullo</button><button class="pri" id="bCalGo" hidden>Ho pedalato 10 minuti: avvia</button><button id="bCalNo" hidden>Annulla</button></div>
     </div>
   </section>
 
@@ -384,6 +390,7 @@ $('#pC').onclick = () => { ctl.alarm = null; ctlShow(); };
 function onCpResponse(v){
   if (v.getUint8(0) !== 0x80) return;
   const op = v.getUint8(1), res = v.getUint8(2);
+  if (op === 0x13) { calRisposta(v, res); return; }
   if (res === 1) { if (op === 0x00) { ctl.level = 'ok'; ctlShow(); } return; }
   if (res === 5) {   // controllo non concesso: lo ha preso qualcun altro
     ctlAltro('il rullo rifiuta i comandi di Rullo Suito (controllo non concesso): lo comanda un altro dispositivo');
@@ -393,6 +400,7 @@ function onCpResponse(v){
 function onStatus(v){
   const op = v.getUint8(0);
   ctl.status = true;
+  if (op === 0x14 && v.byteLength >= 2) { calStato(v.getUint8(1)); return; }   // calibrazione (spin down)
   if (op === 0x08 && v.byteLength >= 3) {             // nuovo target di potenza
     const w = v.getInt16(1, true);
     if (nostro('pow', w, 2)) { ctl.conferme++; ctl.ultimoOk = Date.now(); if (!ctl.alarm) { ctl.level = 'ok'; ctlShow(); } }
@@ -423,10 +431,10 @@ function parseBike(dv){
   powBuf.push(cur.pow); if (powBuf.length > 3) powBuf.shift();
 }
 let hrDev = null;
-async function connectTrainer(){
-  try {
-    const dev = await navigator.bluetooth.requestDevice({filters:[{services:[FTMS]}]});
-    $('#sT').textContent = 'Collegamento...';
+const pronti = new WeakMap();   // rulli gia' preparati: gli ascoltatori si aggiungono una volta sola
+function preparaRullo(dev){
+  if (pronti.has(dev)) return pronti.get(dev);
+  let spin;   // il rullo accetta la calibrazione? si legge una volta
     // gen: ogni tentativo ha un numero; un tentativo superato da uno nuovo si ferma e non aggiunge ascoltatori doppi
     const go = async gen => {
       const vivo = () => { if (gen !== conn.gen) throw new Error('tentativo superato'); };
@@ -441,10 +449,14 @@ async function connectTrainer(){
         await st.startNotifications();
       } catch(e) { ctl.level = 'warn'; ctl.msg = 'il rullo non segnala i comandi altrui: vale solo l\'avviso sulla potenza'; }
       vivo();
+      if (spin === undefined) {   // Fitness Machine Feature: bit 15 dei target = spin down
+        try { const ft = await (await srv.getCharacteristic(0x2acc)).readValue(); spin = ft.byteLength >= 8 && !!(ft.getUint32(4, true) & 0x8000); } catch(e) { spin = undefined; }
+        vivo();
+      }
       const bd = await srv.getCharacteristic(BIKE_DATA); vivo();
       bd.addEventListener('characteristicvaluechanged', e => parseBike(e.target.value));
       await bd.startNotifications(); vivo();
-      trainer = {cp, demo:false, dev}; conn.ok = true; cpQueue = [];
+      trainer = {cp, demo:false, dev, spin: !!spin}; conn.ok = true; autoTok++; $('#autoMsg').hidden = true; store.set('devT', dev.id); cpQueue = [];
       if (conn.downSince) { conn.downTot += Date.now() - conn.downSince; conn.downSince = 0; }
       ctl.richiesta = Date.now(); await cpWrite([0x00]); await cpWrite([0x07]); ctlShow();
       if (sent.mode) resend();   // dopo una riconnessione rimanda subito l'ultimo target
@@ -471,20 +483,134 @@ async function connectTrainer(){
       cpQueue.forEach(x => x.res()); cpQueue = [];
       cur.pow = 0; cur.cad = 0; cur.spd = 0; powBuf = [];   // niente valori vecchi ripetuti nel file mentre manca il rullo
       $('#dT').classList.remove('on'); ctl.level = 'wait'; ctlShow();
+      if (cal.on) calFine('Calibrazione interrotta: il rullo si è scollegato.');
+      updStart();
       riconnetti();
     });
+  pronti.set(dev, go);
+  return go;
+}
+async function connectTrainer(){
+  try {
+    autoTok++;   // ferma la ricerca automatica
+    const dev = await navigator.bluetooth.requestDevice({filters:[{services:[FTMS]}]});
+    conn.retry = false;
+    $('#sT').textContent = 'Collegamento...';
+    const go = preparaRullo(dev);
     conn.gen++; await go(conn.gen);
-  } catch(e) { $('#sT').textContent = 'Rullo non collegato (' + e.message + ')'; }
+  } catch(e) { if (!conn.ok) $('#sT').textContent = 'Rullo non collegato (' + e.message + ')'; }
+}
+const prontiHR = new WeakSet();
+async function usaHR(dev){
+  const ch = await (await (await dev.gatt.connect()).getPrimaryService('heart_rate')).getCharacteristic('heart_rate_measurement');
+  ch.addEventListener('characteristicvaluechanged', e => { const v = e.target.value; cur.hr = (v.getUint8(0) & 1) ? v.getUint16(1, true) : v.getUint8(1); });
+  await ch.startNotifications();
+  hrDev = dev; store.set('devH', dev.id); $('#dH').classList.add('on'); $('#sH').textContent = dev.name || 'Cardio collegato';
+  if (prontiHR.has(dev)) return;
+  prontiHR.add(dev);
+  dev.addEventListener('gattserverdisconnected', () => { if (hrDev !== dev) return; hrDev = null; $('#dH').classList.remove('on'); $('#sH').textContent = 'Cardio scollegato'; });
 }
 async function connectHR(){
-  try {
-    const dev = await navigator.bluetooth.requestDevice({filters:[{services:['heart_rate']}]});
-    const ch = await (await (await dev.gatt.connect()).getPrimaryService('heart_rate')).getCharacteristic('heart_rate_measurement');
-    ch.addEventListener('characteristicvaluechanged', e => { const v = e.target.value; cur.hr = (v.getUint8(0) & 1) ? v.getUint16(1, true) : v.getUint8(1); });
-    await ch.startNotifications();
-    hrDev = dev; $('#dH').classList.add('on'); $('#sH').textContent = dev.name || 'Cardio collegato';
-    dev.addEventListener('gattserverdisconnected', () => { hrDev = null; $('#dH').classList.remove('on'); $('#sH').textContent = 'Cardio scollegato'; });
-  } catch(e) { $('#sH').textContent = 'Cardio non collegato (' + e.message + ')'; }
+  try { autoTokH++; await usaHR(await navigator.bluetooth.requestDevice({filters:[{services:['heart_rate']}]})); }
+  catch(e) { if (!hrDev) $('#sH').textContent = 'Cardio non collegato (' + e.message + ')'; }
+}
+/* ---------- ricerca automatica (10/12) ----------
+   Chrome ridà i dispositivi gia' autorizzati solo con getDevices(), che sul tablet va attivata una volta nelle
+   impostazioni sperimentali. Se manca resta il tasto "Collega rullo". Cerca per 3 minuti, e di nuovo quando si torna sull'app. */
+let autoTok = 0, autoTokH = 0;
+// aspetta che il dispositivo si faccia vedere (al massimo ms); poi si prova comunque a collegarlo
+const visto = (dev, ms) => new Promise(res => {
+  if (!dev.watchAdvertisements) return res();
+  const ac = new AbortController(), fine = () => { clearTimeout(tm); dev.removeEventListener('advertisementreceived', fine); ac.abort(); res(); };
+  const tm = setTimeout(fine, ms);
+  dev.addEventListener('advertisementreceived', fine);
+  dev.watchAdvertisements({signal: ac.signal}).catch(fine);
+});
+async function cercaAuto(){
+  if (!navigator.bluetooth || run) return;
+  const msg = $('#autoMsg');
+  if (!navigator.bluetooth.getDevices) {
+    msg.hidden = conn.ok;
+    msg.textContent = 'Per il collegamento automatico: in Chrome apri chrome://flags/#enable-web-bluetooth-new-permissions-backend, scegli Enabled e riavvia Chrome. Poi tocca "Collega rullo" una volta.';
+    return;
+  }
+  let devs = []; try { devs = await navigator.bluetooth.getDevices(); } catch(e) { console.log('getDevices', e.message); }
+  const trova = k => devs.find(d => d.id === store.get(k, null));
+  const dT = trova('devT'), dH = trova('devH');
+  if (!dT && !conn.ok) { msg.hidden = false; msg.textContent = 'Tocca "Collega rullo" una volta: dalla prossima apertura il rullo si collega da solo.'; }
+  if (dT && !conn.ok && !conn.retry && !(trainer && trainer.demo)) cercaRullo(dT);
+  if (dH && !hrDev) cercaCardio(dH);
+}
+async function cercaRullo(dev){
+  const tok = ++autoTok, fine = Date.now() + 180000, go = preparaRullo(dev);
+  const mio = () => tok === autoTok && !conn.ok && !run && !(trainer && trainer.demo);
+  conn.retry = true;
+  while (mio() && Date.now() < fine) {
+    $('#sT').textContent = 'Cerco il rullo...';
+    await visto(dev, 10000); if (!mio()) break;
+    const gen = ++conn.gen;
+    try { await entro(go(gen), 15000, 'tempo scaduto'); break; }
+    catch(e) { console.log('ricerca rullo', e.message); if (!mio()) break; conn.gen++; try { dev.gatt.disconnect(); } catch(_){} }
+    await attendi(2000);
+  }
+  if (conn.ok || tok === autoTok) conn.retry = false;
+  if (mio()) $('#sT').textContent = 'Rullo non trovato: accendilo e tocca "Collega rullo"';
+}
+async function cercaCardio(dev){
+  const tok = ++autoTokH, fine = Date.now() + 180000, mio = () => tok === autoTokH && !hrDev;
+  while (mio() && Date.now() < fine) {
+    $('#sH').textContent = 'Cerco la fascia...';
+    await visto(dev, 10000); if (!mio()) return;
+    try { await entro(usaHR(dev), 15000, 'tempo scaduto'); return; }
+    catch(e) { console.log('ricerca fascia', e.message); if (!mio()) return; try { dev.gatt.disconnect(); } catch(_){} }
+    await attendi(2000);
+  }
+  if (mio()) $('#sH').textContent = 'Cardio non collegato';
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') cercaAuto(); });
+/* ---------- calibrazione (spin down FTMS): solo fuori dalla seduta ---------- */
+const cal = { on:false, fase:'', lo:0, hi:0, t:0, timer:null };
+const CAL_INFO = 'Il risultato resta nel rullo e cambia i watt letti da tutti i dispositivi.';
+function calUi(){
+  const t = trainer && !trainer.demo && conn.ok, ok = t && trainer.spin;
+  $('#calBox').hidden = !(t || cal.on);
+  if (!cal.on && !cal.esito) $('#calMsg').textContent = ok ? CAL_INFO : 'Il rullo non accetta la calibrazione da questa app: usa My E-Training di Elite.';
+  $('#bCal').hidden = !ok || cal.on || cal.chiede; $('#bCalGo').hidden = !ok || cal.on || !cal.chiede; $('#bCalNo').hidden = !(cal.on || (ok && cal.chiede));
+}
+function calFine(txt){ clearInterval(cal.timer); cal.on = false; cal.chiede = false; cal.esito = true; $('#calMsg').textContent = txt; updStart(); }
+$('#bCal').onclick = () => { cal.chiede = true; cal.esito = false; calUi(); $('#calMsg').textContent = 'Scalda il rullo pedalando almeno 10 minuti. Poi avvia, accelera fino alla velocità indicata e, quando lo dice l\'app, smetti di pedalare senza frenare. ' + CAL_INFO; };
+$('#bCalNo').onclick = () => { if (cal.on) { cpWrite([0x13, 0x02]); calFine('Calibrazione annullata.'); } else { cal.chiede = false; cal.esito = false; calUi(); } };
+$('#bCalGo').onclick = () => {
+  if (run || !trainer || !trainer.spin || !conn.ok) return;
+  Object.assign(cal, {on:true, chiede:false, esito:false, fase:'avvio', lo:0, hi:0, t:Date.now()});
+  sent.mode = null;   // nessun target di potenza durante la calibrazione
+  cpWrite([0x13, 0x01]);
+  cal.timer = setInterval(calTick, 500); updStart(); calTick();
+};
+function calTick(){
+  if (!cal.on) return;
+  const s = (Date.now() - cal.t) / 1000, v = cur.spd.toFixed(1).replace('.', ',');
+  if (cal.fase === 'avvio' && s > 8) return calFine('Il rullo non ha risposto: calibrazione non avviata.');
+  if (s > 180) { cpWrite([0x13, 0x02]); return calFine('Calibrazione interrotta: troppo tempo. Riprova.'); }
+  if (cal.fase === 'su' && cal.hi > 0 && cur.spd >= cal.hi) cal.fase = 'stop';
+  $('#calMsg').textContent = cal.fase === 'avvio' ? 'Avvio della calibrazione...'
+    : cal.fase === 'stop' ? `SMETTI DI PEDALARE e non frenare, finché il rullo si ferma. Velocità: ${v} km/h`
+    : `ACCELERA${cal.hi ? ' fino a ' + Math.ceil(cal.hi) + ' km/h' : ' finché l\'app ti dice di smettere'}. Velocità: ${v} km/h`;
+}
+function calRisposta(v, res){   // risposta al comando 0x13: esito e, se accettato, velocita' di riferimento
+  if (!cal.on) return;
+  if (res !== 1) return calFine(`Il rullo ha rifiutato la calibrazione (codice ${res}).`);
+  if (v.byteLength >= 7) { const a = v.getUint16(3, true) / 100, b = v.getUint16(5, true) / 100, m = Math.max(a, b); if (m >= 10 && m <= 70) { cal.hi = m; cal.lo = Math.min(a, b); } }
+  if (cal.fase === 'avvio') cal.fase = 'su';
+  calTick();
+}
+function calStato(x){   // stato 0x14: 1 richiesta, 2 riuscita, 3 errore, 4 smetti di pedalare
+  if (!cal.on) return;
+  if (x === 1 && cal.fase === 'avvio') cal.fase = 'su';
+  if (x === 4) cal.fase = 'stop';
+  if (x === 2) return calFine(`Calibrazione riuscita alle ${ora()}.`);
+  if (x === 3) return calFine('Calibrazione non riuscita: il rullo segnala un errore. Riprova.');
+  calTick();
 }
 function startDemo(){
   let tgt = 150, grade = null;
@@ -495,9 +621,10 @@ function startDemo(){
 }
 $('#bT').onclick = connectTrainer; $('#bH').onclick = connectHR; $('#bD').onclick = startDemo;
 function updStart(){
-  const ok = !!trainer;
+  calUi();
+  const ok = !!trainer && !cal.on;
   $('#bStart').disabled = !ok || !ftp; $('#mErg').disabled = !ok; $('#mSim').disabled = !ok;
-  $('#hint').textContent = !ok ? 'Collega il rullo o avvia la demo.' : !ftp ? 'Inserisci la FTP rulli. Per il primo test va bene un valore indicativo: nel tratto di test conta solo la pendenza.' : 'Pronto.';
+  $('#hint').textContent = cal.on ? 'Calibrazione in corso.' : !ok ? 'Collega il rullo o avvia la demo.' : !ftp ? 'Inserisci la FTP rulli. Per il primo test va bene un valore indicativo: nel tratto di test conta solo la pendenza.' : 'Pronto.';
 }
 
 /* ---------- esecuzione ---------- */
@@ -761,7 +888,8 @@ function finish(){
   $('#ride').classList.add('hide'); $('#done').classList.remove('hide');
 }
 $('#bBack').onclick = () => { lastFitUi(); $('#done').classList.add('hide'); $('#setup').classList.remove('hide'); showSel(); updStart(); };
-window.__rs = { get run(){ return run; }, get cur(){ return cur; }, tick, ctl, sent, conn, cpWrite, get cpQueue(){ return cpQueue; }, onStatus, onCpResponse, setPower, setGrade };
+cercaAuto();
+window.__rs = { cal, get run(){ return run; }, get cur(){ return cur; }, tick, ctl, sent, conn, cpWrite, get cpQueue(){ return cpQueue; }, onStatus, onCpResponse, setPower, setGrade };
 showSel(); updStart();
 }
 /* offline: il service worker (sw.js, nel repository accanto a index.html) tiene una copia dell'app sul tablet.
