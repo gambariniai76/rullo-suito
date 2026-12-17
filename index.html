@@ -41,6 +41,13 @@ select,input{min-height:48px;padding:0 12px;border-radius:12px;border:1px solid 
 .m .l{font-size:13px;color:var(--mut)}.m .v{font-size:clamp(34px,6vw,64px);font-weight:700;line-height:1.05;font-variant-numeric:tabular-nums}
 .m .v small{font-size:.35em;color:var(--mut);font-weight:600}
 .target{grid-column:span 2}.target .v{font-size:clamp(56px,11vw,120px)}
+/* (17/12) uso in sella: potenza grande come il target, caselle colorate per intero, testi leggibili a 2 metri */
+.m .l{font-size:16px}
+.card.ok{background:var(--acc);border-color:var(--acc);color:#06281a}.card.ko{background:var(--bad);border-color:var(--bad);color:#fff}
+.card.at{background:var(--warn);border-color:var(--warn);color:#1a1300}
+.card.ok .l,.card.ok small,.card.ko .l,.card.ko small,.card.at .l,.card.at small{color:inherit;opacity:.85}
+#vNext{font-size:clamp(18px,2.4vw,24px);color:var(--ink);margin-top:6px}
+body.inride header{display:none}
 .fig{position:relative;height:170px;margin-top:12px}.fig svg{position:absolute;inset:0;width:100%;height:100%}
 .msg{font-size:clamp(18px,2.6vw,26px);font-weight:600;margin-top:10px;min-height:1.4em}
 .mut{color:var(--mut);font-size:14px}
@@ -110,12 +117,11 @@ table{width:100%;border-collapse:collapse;font-size:15px}td,th{padding:8px;borde
   <section id="ride" class="hide">
     <div class="grid">
       <div class="card m target"><div class="l" id="tLabel">Target</div><div class="v" id="vTarget">--</div></div>
-      <div class="card m"><div class="l">Potenza (3 s)</div><div class="v" id="vPow">--<small> W</small></div></div>
-      <div class="card m"><div class="l">Cadenza</div><div class="v" id="vCad">--<small> rpm</small></div></div>
+      <div class="card m target" id="cPow"><div class="l" id="lPow">Potenza (3 s)</div><div class="v" id="vPow">--<small> W</small></div></div>
+      <div class="card m" id="cCad"><div class="l">Cadenza</div><div class="v" id="vCad">--<small> rpm</small></div></div>
       <div class="card m" id="cBlk"><div class="l" id="lBlk">Fine blocco (mancano)</div><div class="v" id="vBlk">--</div></div>
-      <div class="card m"><div class="l">Cardio</div><div class="v" id="vHr">--<small> bpm</small></div></div>
+      <div class="card m" id="cHr"><div class="l" id="lHr">Cardio</div><div class="v" id="vHr">--<small> bpm</small></div></div>
       <div class="card m"><div class="l">Tempo (fatto / totale)</div><div class="v" id="vEl">0:00</div></div>
-      <div class="card m"><div class="l">Media blocco</div><div class="v" id="vBavg">--<small> W</small></div></div>
     </div>
     <div class="msg" id="vMsg"></div>
     <div class="msg" id="vWarn" hidden style="color:var(--bad)"></div>
@@ -488,6 +494,7 @@ function preparaRullo(dev){
     };
     dev.addEventListener('gattserverdisconnected', () => {
       if (trainer && trainer.dev !== dev) return;   // un vecchio rullo sostituito da un nuovo collegamento
+      if (conn.ok && run) { bip(440, 700); setTimeout(() => bip(330, 900), 900); }   // (17/12) avviso sonoro: rullo perso
       if (conn.ok) { conn.ok = false; conn.drops++; conn.downSince = Date.now(); conn.log.push({t: run ? run.t : null, cad: Math.round(cur.cad), pow: Math.round(cur.pow)}); console.log('[collegamento] rullo scollegato alle', ora()); }
       cpQueue.forEach(x => x.res()); cpQueue = [];
       cur.pow = 0; cur.cad = 0; cur.spd = 0; powBuf = [];   // niente valori vecchi ripetuti nel file mentre manca il rullo
@@ -517,7 +524,7 @@ async function usaHR(dev){
   hrDev = dev; store.set('devH', dev.id); $('#dH').classList.add('on'); $('#sH').textContent = dev.name || 'Cardio collegato';
   if (prontiHR.has(dev)) return;
   prontiHR.add(dev);
-  dev.addEventListener('gattserverdisconnected', () => { if (hrDev !== dev) return; hrDev = null; hrPerso = dev; cur.hr = 0;   // (17/12) niente battito congelato
+  dev.addEventListener('gattserverdisconnected', () => { if (hrDev !== dev) return; hrDev = null; hrPerso = dev; cur.hr = 0; if (run) bip(440, 500);   // (17/12) niente battito congelato
   $('#dH').classList.remove('on'); $('#sH').textContent = 'Cardio scollegato'; });
 }
 async function connectHR(){
@@ -649,6 +656,7 @@ function begin(w, manual){
   ctl.altri = 0; ctl.conferme = 0; ctl.alarm = null; ctlShow();
   conn.drops = 0; conn.downTot = 0; conn.log = []; conn.downSince = conn.ok ? 0 : Date.now();
   $('#setup').classList.add('hide'); $('#done').classList.add('hide'); $('#ride').classList.remove('hide');
+  document.body.classList.add('inride');   // (17/12) in seduta l'intestazione sparisce: piu' spazio ai numeri
   lock(); audioOn(); tick(true);
   run.timer = setInterval(() => tick(false), 1000);
 }
@@ -669,9 +677,8 @@ function tick(first){
   if (!first && !run.paused && !run.manual && s.d > 10 && rem === 6) { audioOn(); audioPausa(2500); }
   if (!first && conta) bip(880, 200);
   // il conto e' nella casella «Fine blocco», che diventa gialla: la pagina non si sposta
-  $('#cBlk').style.background = conta ? 'var(--warn)' : ''; $('#cBlk').style.color = conta ? '#1a1300' : '';
+  $('#cBlk').className = 'card m' + (conta ? ' at' : '');
   $('#lBlk').textContent = conta ? (ultimo ? 'Fine allenamento fra' : 'Cambio fra') : 'Fine blocco (mancano)';
-  $('#lBlk').style.color = conta ? '#1a1300' : '';
   if (!first && !run.paused) { run.blockSum += cur.pow; run.blockN++; }   // (17/12) i tocchi su + e - non contano come secondi
   const frac = (run.t - s.t0) / s.d;
   const gBase = s.grade === 'g' ? +$('#grade').value : s.grade === 'm' ? run.mGrade : 1;
@@ -732,7 +739,7 @@ function tick(first){
   if (!first) run.powFuori = devRaw ? (run.powFuori || 0) + 1 : 0;
   const dev = devRaw && run.powFuori < 3 ? 0 : devRaw;
   $('#vPow').innerHTML = `${dev === 1 ? '&#9650;' : dev === -1 ? '&#9660;' : ''}${p3}<small> W</small>`;
-  $('#vPow').style.color = dev === null ? 'var(--ink)' : dev === 0 ? 'var(--acc)' : 'var(--bad)';
+  $('#cPow').className = 'card m target' + (dev === null ? '' : dev === 0 ? ' ok' : ' ko');
   // cadenza come la potenza (17/12): verde entro ±5 rpm dal riferimento, rossa con freccia fuori
   // cadenza: verde da 5 rpm sotto a 10 sopra il riferimento (sotto conta di piu' per il ginocchio), rossa dopo 3 s fuori
   const cadR = Math.round(cur.cad), cadRaw = conTarget && !run.manual && s.cad && cadR > 0 ? (cadR > s.cad + 10 ? 1 : cadR < s.cad - 5 ? -1 : 0) : null;
@@ -742,11 +749,15 @@ function tick(first){
   if (!first && trainer && !trainer.demo && !conn.ok && !conn.retry && trainer.riconnetti && run.t % 5 === 0) trainer.riconnetti();
   if (!first && !hrDev && hrPerso && !hrProva && run.t % 10 === 0) { hrProva = true; entro(usaHR(hrPerso), 15000, 'tempo scaduto').catch(() => { try { hrPerso.gatt.disconnect(); } catch(_){} }).finally(() => { hrProva = false; }); }
   $('#vCad').innerHTML = `${cadDev === 1 ? '&#9650;' : cadDev === -1 ? '&#9660;' : ''}${cadR}<small> rpm${s.cad && !run.manual ? ' / ' + s.cad : ''}</small>`;
-  $('#vCad').style.color = cadDev === null ? 'var(--ink)' : cadDev === 0 ? 'var(--acc)' : 'var(--bad)';
+  $('#cCad').className = 'card m' + (cadDev === null ? '' : cadDev === 0 ? ' ok' : ' ko');
+  // FC rispetto al limite attivo: normale sotto, gialla negli ultimi 5 bpm, rossa sopra
+  const hrOn = ad.hr && cur.hr > 0 && !run.w.test;
+  $('#cHr').className = 'card m' + (!hrOn ? '' : cur.hr > hrLim ? ' ko' : cur.hr > hrLim - 5 ? ' at' : '');
+  $('#lHr').textContent = hrOn ? `Cardio (limite ${hrLim})` : 'Cardio';
   $('#vHr').innerHTML = `${cur.hr || '--'}<small> bpm</small>`;
   $('#vBlk').textContent = conta ? String(rem) : fmt(s.t0 + s.d - run.t);
   $('#vEl').innerHTML = fmt(run.t) + (run.manual ? '' : `<small> / ${fmt(tot)}</small>`);
-  $('#vBavg').innerHTML = `${run.blockN ? Math.round(run.blockSum/run.blockN) : '--'}<small> W</small>`;
+  $('#lPow').textContent = 'Potenza (3 s)' + (run.blockN ? ` · media del blocco ${Math.round(run.blockSum/run.blockN)} W` : '');   // (17/12) niente casella a parte: i tasti restano nello schermo
   // Controllo: in ERG la potenza reale deve seguire il target. Se resta lontana per 15 s
   // con cadenza normale, probabilmente un altro dispositivo (es. Edge collegato come rullo) comanda il Suito.
   const ergOn = !run.paused && !s.free && run.curTarget > 0 && cur.cad >= 60;
@@ -757,9 +768,15 @@ function tick(first){
   if (!linkOk()) { wEl.hidden = false; wEl.textContent = `Rullo scollegato da ${fmt((Date.now() - conn.downSince) / 1000)}: riconnessione in corso (scollegamenti in questa seduta: ${conn.drops}).`; }
   else if (!wEl.hidden) wEl.textContent = `Il rullo non segue il target (${p3} W invece di ${run.curTarget} W da ${run.offN} s): forse lo comanda anche un altro dispositivo (Edge, Forerunner).`;
   else if (ctl.alarm) { wEl.hidden = false; wEl.textContent = 'Attenzione: ' + ctl.alarm + '. Scollega il Suito come smart trainer da quel dispositivo (va bene solo come sensore di potenza e cadenza).'; }
-  $('#vMsg').textContent = run.paused ? 'In pausa: resistenza al minimo' : (s.msg || '');
+  const tagliTxt = run.hrCut ? (s.free ? ` · FC oltre ${hrLim}: pendenza ridotta` : ` · FC oltre ${hrLim}: potenza -${run.taglio}%`) : '';
+  $('#vMsg').textContent = run.paused ? 'In pausa: resistenza al minimo' : (s.msg || '') + tagliTxt;
+  $('#vMsg').style.color = run.hrCut && !run.paused ? 'var(--warn)' : '';
+  const rip = /\((\d+)\/(\d+)\)/.exec(s.msg || '');
+  if (!s.free) $('#tLabel').textContent = 'Potenza target' + (rip ? ` · ripetuta ${rip[1]} di ${rip[2]}` : '');
   const nx = run.sg[idx+1];
-  $('#vNext').textContent = nx ? `Poi: ${nx.msg || ''} ${nx.free ? '(tratto libero)' : Math.round(nx.lo*ftp) + ' W'} per ${fmt(nx.d)}` : 'Ultimo blocco';
+  const nxTxt = nx ? `${nx.free ? 'tratto libero' : Math.round(nx.lo*ftp) + ' W'} per ${fmt(nx.d)}${nx.msg ? ' · ' + nx.msg : ''}` : '';
+  $('#vNext').textContent = conta && nx ? `Fra ${rem}: ${nxTxt}` : nx ? `Poi: ${nxTxt}` : 'Ultimo blocco';
+  $('#vNext').style.fontWeight = conta ? '700' : '';
   const adTxt = s.free ? (run.hrCut ? ` · FC oltre ${hrLim}: -` + (0.5*run.hrCut).toFixed(1).replace('.', ',') + '% pendenza' : '')
     : (run.taglio > 0 ? ` · potenza -${run.taglio}%` + (run.hrCut ? ` (FC oltre ${hrLim})` : '') + (run.cadF < 0.99 ? ` (cadenza sotto ${CAD_MIN})` : '') : '');
   $('#adjLbl').textContent = (run.manual === 'erg' ? 'Potenza ±10 W' : s.free ? 'Pendenza ±0,5%' : `Intensità ${Math.round(run.bias*100)}%`) + adTxt;
@@ -940,7 +957,7 @@ function finish(fine){
     $('#bFit').onclick = () => { saveFit(bytes, name); $('#bFit').textContent = 'Scaricato: ' + name; };
   } else { $('#bFit').classList.add('hide'); $('#feel').classList.add('hide'); $('#fitMsg').textContent = 'Seduta troppo breve (meno di un minuto): nessun file.'; }
   $('#bSaveFtp').onclick = () => { ftp = ftpTest; store.set('ftp', ftp); $('#ftp').value = ftp; $('#bSaveFtp').textContent = 'Salvata: ' + ftp + ' W'; };
-  run = null;
+  run = null; document.body.classList.remove('inride');
   $('#ride').classList.add('hide'); $('#done').classList.remove('hide');
 }
 $('#bBack').onclick = () => { lastFitUi(); $('#done').classList.add('hide'); $('#setup').classList.remove('hide'); showSel(); updStart(); };
