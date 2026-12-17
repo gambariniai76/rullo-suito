@@ -112,13 +112,13 @@ table{width:100%;border-collapse:collapse;font-size:15px}td,th{padding:8px;borde
       <div class="card m target"><div class="l" id="tLabel">Target</div><div class="v" id="vTarget">--</div></div>
       <div class="card m"><div class="l">Potenza (3 s)</div><div class="v" id="vPow">--<small> W</small></div></div>
       <div class="card m"><div class="l">Cadenza</div><div class="v" id="vCad">--<small> rpm</small></div></div>
-      <div class="card m"><div class="l">Fine blocco (mancano)</div><div class="v" id="vBlk">--</div></div>
+      <div class="card m" id="cBlk"><div class="l" id="lBlk">Fine blocco (mancano)</div><div class="v" id="vBlk">--</div></div>
       <div class="card m"><div class="l">Cardio</div><div class="v" id="vHr">--<small> bpm</small></div></div>
       <div class="card m"><div class="l">Tempo (fatto / totale)</div><div class="v" id="vEl">0:00</div></div>
       <div class="card m"><div class="l">Media blocco</div><div class="v" id="vBavg">--<small> W</small></div></div>
     </div>
     <div class="msg" id="vMsg"></div>
-    <div class="msg" id="vWarn" hidden style="color:#c0392b"></div>
+    <div class="msg" id="vWarn" hidden style="color:var(--bad)"></div>
     <div class="mut" id="vNext"></div>
     <div class="fig"><svg id="prof2"></svg></div>
     <div class="row" style="margin-top:12px">
@@ -132,7 +132,7 @@ table{width:100%;border-collapse:collapse;font-size:15px}td,th{padding:8px;borde
 
   <section id="done" class="hide">
     <div class="card" style="margin-top:14px">
-      <h2 style="margin-top:0">Riepilogo</h2>
+      <h2 style="margin-top:0" id="doneTit">Riepilogo</h2>
       <table><tbody id="sum"></tbody></table>
       <div class="row hide" id="feel" style="margin-top:12px">
         <label>Fatica percepita <select id="rpe"><option value="">-</option><option value="1">1 molto facile</option><option value="2">2</option><option value="3">3 facile</option><option value="4">4</option><option value="5">5 moderata</option><option value="6">6</option><option value="7">7 dura</option><option value="8">8</option><option value="9">9 molto dura</option><option value="10">10 massima</option></select></label>
@@ -176,23 +176,25 @@ const fondiUltimoRiposo = blocks => {
     return {...b, d: b.d + extra};
   }).filter(Boolean);
 };
+  // cadenze (17/12): 80 rpm, la cadenza ideale; 90 nelle ripetute VO2max e nell'attivazione (prima 88-100)
 const sess = (name, desc, blocks, test) => ({name, desc, blocks: fondiUltimoRiposo(tetto(blocks)), test:!!test});
 const LIB = [
   // test RPO 1-12 (Brambilla e Gotti, Universita' di Milano; scelto il 17/12 al posto del Carmichael 8+8)
   sess("Test FTP RPO 1-12 a pendenza fissa", 'Riscaldamento in ERG e tre accelerazioni di 15 secondi, poi 1 minuto al massimo, 20 minuti facili e 12 minuti al massimo sostenibile, a pendenza fissa (scegli la pendenza qui sopra): regoli lo sforzo con i rapporti. Il minuto seduto e agile, forte ma senza scatti e mai in piedi. Nei 12 minuti parti intorno alla FTP attuale e alza solo negli ultimi 3-4. FTP = miglior 12 minuti meno il 5% del miglior minuto.',
-    [W(600), ...[1,2,3].flatMap(k => [F(0.25,`Accelerazione ${k}/3: 15 secondi agili, cadenza 110+`,'g'), S(k < 3 ? 1.75 : 2,0.5,90,k < 3 ? 'Recupero' : 'Recupero prima del minuto')]), F(1,'MINUTO AL MASSIMO: seduto e agile, forte ma senza scatti, mai in piedi','g'), S(20,0.58,90,'Recupero: 20 minuti facili'), F(12,'12 MINUTI AL MASSIMO: parti intorno alla FTP, alza solo negli ultimi 3-4 minuti','g'), C(600)], true),
-  sess("Recupero attivo 40'", 'Pedalata leggera sotto il 55% FTP.', [W(300), S(30,0.52,90,'Pedalata sciolta'), C(300)]),
-  ...[45,60,75,90].map(m => sess(`Fondo Z2 ${m}'`, `Fondo aerobico ${alPct(0.68)} FTP.`, [W(480), S(m-13,0.68,88,'Fondo Z2: devi riuscire a parlare'), C(300)])),
-  sess("Fondo 75' con 3x5' tempo", `Fondo con 3 tratti da 5 minuti ${alPct(0.80)}.`, [W(480), I(3,300,0.80,300,0.66,90,'Tempo: deciso ma controllato'), S(32,0.68,88,'Fondo Z2'), C(300)]),
-  ...[[4,6,0.80],[4,8,0.82],[3,12,0.83]].map(([n,m,p]) => sess(`Tempo ${n}x${m}' a 85-90 rpm`, `${n} x ${m} minuti ${alPct(p)} FTP, 4 minuti facili.`, [W(), I(n,m*60,p,240,0.60,88,'Tempo: cadenza 85-90'), C()])),
-  ...[[2,10,0.87,4],[3,10,0.88,4],[3,12,0.89,4],[2,15,0.90,5],[3,15,0.90,4],[2,20,0.90,5]].map(([n,m,p,r]) => sess(`Sweet spot ${n}x${m}'`, `${n} x ${m} minuti ${alPct(p)} FTP con ${r} minuti facili.`, [W(), I(n,m*60,p,r*60,0.55,90,'Sweet spot: impegnativo ma sostenibile'), C()])),
-  ...[[4,6,0.97,3],[4,8,0.97,4],[3,8,0.97,4],[3,10,0.98,5],[3,10,1.0,5],[3,12,1.0,5],[2,20,0.97,6],[2,20,1.0,6],[3,15,1.0,5]].map(([n,m,p,r]) => sess(`Soglia ${n}x${m}' ${alPct(p)}`, `${n} x ${m} minuti ${alPct(p)} FTP con ${r} minuti di recupero.`, [W(), S(1,0.80,95,'Ingresso progressivo'), I(n,m*60,p,r*60,0.55,92,'Soglia: ritmo costante'), C()])),
-  ...[[5,3,1.10,3],[5,3,1.12,3],[6,3,1.12,3],[4,4,1.08,4],[5,4,1.08,4]].map(([n,m,p,r]) => sess(`VO2max ${n}x${m}' ${alPct(p)}`, `${n} x ${m} minuti ${alPct(p)} FTP con ${r} minuti di recupero.`, [W(), I(2,20,1.20,40,0.55,100,'Attivazione'), I(n,m*60,p,r*60,0.50,100,'VO2max: cadenza alta'), C()])),
-  sess('VO2max 30/30 3x8', `3 serie da 8 x 30 secondi ${alPct(1.20)} FTP e 30 secondi facili.`, [W(), I(8,30,1.20,30,0.55,100,'Serie 1'), S(5,0.55,90,'Recupero'), I(8,30,1.20,30,0.55,100,'Serie 2'), S(5,0.55,90,'Recupero'), I(8,30,1.20,30,0.55,100,'Serie 3'), C()]),
+    [W(600), ...[1,2,3].flatMap(k => [F(0.25,`Accelerazione ${k}/3: 15 secondi agili, cadenza 110+`,'g'), S(k < 3 ? 1.75 : 2,0.5,80,k < 3 ? 'Recupero' : 'Recupero prima del minuto')]), F(1,'MINUTO AL MASSIMO: seduto e agile, forte ma senza scatti, mai in piedi','g'), S(20,0.58,80,'Recupero: 20 minuti facili'), F(12,'12 MINUTI AL MASSIMO: parti intorno alla FTP, alza solo negli ultimi 3-4 minuti','g'), C(600)], true),
+  sess("Recupero attivo 40'", 'Pedalata leggera sotto il 55% FTP.', [W(300), S(30,0.52,80,'Pedalata sciolta'), C(300)]),
+  ...[45,60,75,90].map(m => sess(`Fondo Z2 ${m}'`, `Fondo aerobico ${alPct(0.68)} FTP.`, [W(480), S(m-13,0.68,80,'Fondo Z2: devi riuscire a parlare'), C(300)])),
+  sess("Fondo 75' con 3x5' tempo", `Fondo con 3 tratti da 5 minuti ${alPct(0.80)}.`, [W(480), I(3,300,0.80,300,0.66,80,'Tempo: deciso ma controllato'), S(32,0.68,80,'Fondo Z2'), C(300)]),
+  ...[[4,6,0.80],[4,8,0.82],[3,12,0.83]].map(([n,m,p]) => sess(`Tempo ${n}x${m}' a 80 rpm`, `${n} x ${m} minuti ${alPct(p)} FTP, 4 minuti facili.`, [W(), I(n,m*60,p,240,0.60,80,'Tempo: cadenza 80'), C()])),
+  ...[[2,10,0.87,4],[3,10,0.88,4],[3,12,0.89,4],[2,15,0.90,5],[3,15,0.90,4],[2,20,0.90,5]].map(([n,m,p,r]) => sess(`Sweet spot ${n}x${m}'`, `${n} x ${m} minuti ${alPct(p)} FTP con ${r} minuti facili.`, [W(), I(n,m*60,p,r*60,0.55,80,'Sweet spot: impegnativo ma sostenibile'), C()])),
+  ...[[4,6,0.97,3],[4,8,0.97,4],[3,8,0.97,4],[3,10,0.98,5],[3,10,1.0,5],[3,12,1.0,5],[2,20,0.97,6],[2,20,1.0,6],[3,15,1.0,5]].map(([n,m,p,r]) => sess(`Soglia ${n}x${m}' ${alPct(p)}`, `${n} x ${m} minuti ${alPct(p)} FTP con ${r} minuti di recupero.`, [W(), S(1,0.80,80,'Ingresso progressivo'), I(n,m*60,p,r*60,0.55,80,'Soglia: ritmo costante'), C()])),
+  ...[[5,3,1.10,3],[5,3,1.12,3],[6,3,1.12,3],[4,4,1.08,4],[5,4,1.08,4]].map(([n,m,p,r]) => sess(`VO2max ${n}x${m}' ${alPct(p)}`, `${n} x ${m} minuti ${alPct(p)} FTP con ${r} minuti di recupero.`, [W(), I(2,20,1.20,40,0.55,90,'Attivazione'), I(n,m*60,p,r*60,0.50,90,'VO2max: cadenza alta'), C()])),
+  sess('VO2max 30/30 3x8', `3 serie da 8 x 30 secondi ${alPct(1.20)} FTP e 30 secondi facili.`, [W(), I(8,30,1.20,30,0.55,90,'Serie 1'), S(5,0.55,80,'Recupero'), I(8,30,1.20,30,0.55,90,'Serie 2'), S(5,0.55,80,'Recupero'), I(8,30,1.20,30,0.55,90,'Serie 3'), C()]),
 ];
 /* espande in segmenti al secondo: {d, lo, hi, free, grade, cad, msg} */
-// minimo in ERG (10/12): sotto circa 100 W il Suito non scende, e per Giuseppe sono watt senza senso anche nel riscaldamento
+// minimo in ERG (10/12): sotto circa 100 W il Suito non scende, e sono watt senza senso anche nel riscaldamento
 const W_MIN = 110;
+const CAD_RIF = 80;   // cadenza ideale, intorno a 80 rpm (17/12)
 function segs(w){
   const out = [];
   w.blocks.forEach(b => {
@@ -202,7 +204,9 @@ function segs(w){
     else if (b.t === 'int') for (let i=0;i<b.n;i++){ out.push({d:b.on, lo:b.onP, hi:b.onP, cad:b.cad, msg:`${b.msg} (${i+1}/${b.n})`}); if (!(b.fine && i === b.n - 1)) out.push({d:b.off, lo:b.offP, hi:b.offP, msg:'Recupero'}); }
   });
   const pMin = ftp ? W_MIN / ftp : 0;
-  let t = 0; out.forEach(s => { if (!s.free) { s.lo = Math.max(s.lo, pMin); s.hi = Math.max(s.hi, pMin); } s.t0 = t; t += s.d; });
+  // (17/12) in ERG una cadenza bassa indurisce la pedalata: riscaldamento, recuperi, defaticamento e blocchi importati
+  // senza cadenza ricevono 80 rpm come riferimento
+  let t = 0; out.forEach(s => { if (!s.free) { s.lo = Math.max(s.lo, pMin); s.hi = Math.max(s.hi, pMin); if (!s.cad) s.cad = CAD_RIF; } s.t0 = t; t += s.d; });
   return out;
 }
 function parseZwo(txt, origine){
@@ -220,7 +224,7 @@ function parseZwo(txt, origine){
     else if (tag === 'freeride' || tag === 'maxeffort') B.push({t:'free', d:a('Duration'), msg: msg || 'Tratto libero', grade:'g'});
   }
   const desc = ((x.querySelector('description')||{}).textContent || '').trim();
-  return sess(name, desc || ('Workout importato ' + (origine || 'da file .zwo') + '.'), B, /test|ftp/i.test(name));
+  return sess(name, desc || ('Workout importato ' + (origine || 'da file .zwo') + '.'), B, /\btest\b/i.test(name));   // (17/12) non piu' 'ftp': 'Sweet spot 90% FTP' non e' un test
 }
 
 /* ---------- stato ---------- */
@@ -230,7 +234,8 @@ let ftp = store.get('ftp', null);
 let custom = null;
 let trainer = null;   /* {cp, write(bytes), demo} */
 let cur = {pow:0, cad:0, hr:0, spd:0};
-let powBuf = [];
+let powBuf = [];   // {p, t}: campioni degli ultimi 3 secondi (17/12: prima erano gli ultimi 3 pacchetti)
+const addPow = p => { const n = Date.now(); powBuf.push({p, t:n}); powBuf = powBuf.filter(x => n - x.t <= 3000); };
 $('#ftp').value = ftp || '';
 $('#wsel').innerHTML = LIB.map((w,i)=>`<option value="${i}">${w.name}</option>`).join('');
 $('#wsel').value = store.get('wsel', 0);
@@ -280,11 +285,11 @@ async function bip(f, ms){
   try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); } catch(e){ return; }
   clearTimeout(audioT);
   try { if (actx.state !== 'running') await actx.resume();
-    const t0 = actx.currentTime, o = actx.createOscillator(), g = actx.createGain();
+    const t0 = actx.currentTime + 0.05, o = actx.createOscillator(), g = actx.createGain();
     o.type = 'sine'; o.frequency.value = f;
     g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.6, t0 + 0.01); g.gain.setValueAtTime(0.6, t0 + ms / 1000 - 0.03); g.gain.exponentialRampToValueAtTime(0.0001, t0 + ms / 1000);
     o.connect(g); g.connect(actx.destination); o.start(t0); o.stop(t0 + ms / 1000 + 0.02);
-    audioPausa(ms + 250); } catch(e){}
+    audioPausa(ms + 1500); } catch(e){}
 }
 $('#hrq').onchange = () => { const v = +$('#hrq').value; if (v >= 100 && v <= 200) { ad.hrQ = v; store.set('hrq', v); } };
 $('#ftp').onchange = () => { const v = +$('#ftp').value; if (v >= 80 && v <= 500) { ftp = v; store.set('ftp', v); } updStart(); };
@@ -431,9 +436,9 @@ function parseBike(dv){
   if (f & 128) o += 2;
   if (f & 256) o += 5;
   if ((f & 512) && !hrDev) { cur.hr = dv.getUint8(o); }
-  powBuf.push(cur.pow); if (powBuf.length > 3) powBuf.shift();
+  addPow(cur.pow);
 }
-let hrDev = null;
+let hrDev = null, hrPerso = null, hrProva = false;
 const pronti = new WeakMap();   // rulli gia' preparati: gli ascoltatori si aggiungono una volta sola
 function preparaRullo(dev){
   if (pronti.has(dev)) return pronti.get(dev);
@@ -459,7 +464,8 @@ function preparaRullo(dev){
       const bd = await srv.getCharacteristic(BIKE_DATA); vivo();
       bd.addEventListener('characteristicvaluechanged', e => parseBike(e.target.value));
       await bd.startNotifications(); vivo();
-      trainer = {cp, demo:false, dev, spin: !!spin}; conn.ok = true; autoTok++; $('#autoMsg').hidden = true; store.set('devT', dev.id); cpQueue = [];
+      if (demoTimer) { clearInterval(demoTimer); demoTimer = null; }   // (17/12) la demo non scrive piu' sopra i dati veri
+      trainer = {cp, demo:false, dev, spin: !!spin, riconnetti}; conn.ok = true; autoTok++; $('#autoMsg').hidden = true; store.set('devT', dev.id); cpQueue = [];
       if (conn.downSince) { conn.downTot += Date.now() - conn.downSince; conn.downSince = 0; }
       ctl.richiesta = Date.now(); await cpWrite([0x00]); await cpWrite([0x07]); ctlShow();
       if (sent.mode) resend();   // dopo una riconnessione rimanda subito l'ultimo target
@@ -511,7 +517,8 @@ async function usaHR(dev){
   hrDev = dev; store.set('devH', dev.id); $('#dH').classList.add('on'); $('#sH').textContent = dev.name || 'Cardio collegato';
   if (prontiHR.has(dev)) return;
   prontiHR.add(dev);
-  dev.addEventListener('gattserverdisconnected', () => { if (hrDev !== dev) return; hrDev = null; $('#dH').classList.remove('on'); $('#sH').textContent = 'Cardio scollegato'; });
+  dev.addEventListener('gattserverdisconnected', () => { if (hrDev !== dev) return; hrDev = null; hrPerso = dev; cur.hr = 0;   // (17/12) niente battito congelato
+  $('#dH').classList.remove('on'); $('#sH').textContent = 'Cardio scollegato'; });
 }
 async function connectHR(){
   try { autoTokH++; await usaHR(await navigator.bluetooth.requestDevice({filters:[{services:['heart_rate']}]})); }
@@ -615,10 +622,12 @@ function calStato(x){   // stato 0x14: 1 richiesta, 2 riuscita, 3 errore, 4 smet
   if (x === 3) return calFine('Calibrazione non riuscita: il rullo segnala un errore. Riprova.');
   calTick();
 }
+let demoTimer = null;
 function startDemo(){
+  if (demoTimer) clearInterval(demoTimer);
   let tgt = 150, grade = null;
   trainer = {demo:true, demoCmd(b){ if (b[0]===5) { tgt = b[1] | (b[2]<<8); grade = null; } if (b[0]===0x11) { grade = ((b[3] | (b[4]<<8)) << 16 >> 16) / 100; } }};
-  setInterval(() => { cur.pow = Math.round((grade == null ? tgt : (ftp||200)*(0.9+grade*0.03)) + (Math.random()-0.5)*14); cur.cad = 86 + Math.round(Math.random()*6); cur.hr = Math.round(90 + cur.pow*0.25); cur.spd = Math.round(Math.cbrt(Math.max(0, cur.pow)/0.2)*3.6*10)/10; powBuf.push(cur.pow); if (powBuf.length>3) powBuf.shift(); }, 1000);
+  demoTimer = setInterval(() => { cur.pow = Math.round((grade == null ? tgt : (ftp||200)*(0.9+grade*0.03)) + (Math.random()-0.5)*14); cur.cad = 86 + Math.round(Math.random()*6); cur.hr = Math.round(90 + cur.pow*0.25); cur.spd = Math.round(Math.cbrt(Math.max(0, cur.pow)/0.2)*3.6*10)/10; addPow(cur.pow); }, 1000);
   $('#dT').classList.add('on'); $('#sT').textContent = 'Demo (rullo simulato)'; ctlShow();
   updStart();
 }
@@ -650,16 +659,26 @@ function tick(first){
   if (!run) return;
   const tot = run.sg.reduce((a,s)=>a+s.d,0);
   if (!first && !run.paused) { run.t++; run.rec.push({p:cur.pow, c:cur.cad, h:cur.hr, v:cur.spd, ts:Date.now(), s:run.lastIdx}); }   // s = blocco in corso nel secondo appena finito
-  if (run.t >= tot) return finish();
+  if (run.t >= tot) return finish(!run.saltoFine);
   const idx = run.sg.findIndex(s => run.t >= s.t0 && run.t < s.t0 + s.d), s = run.sg[idx];
   if (idx !== run.lastIdx) { if (!first && run.lastIdx >= 0 && !run.manual) bip(1320, 450); run.lastIdx = idx; run.blockSum = 0; run.blockN = 0; }
   // ultimi 5 secondi dello step: un bip corto al secondo, poi un bip lungo e piu acuto al cambio
-  if (!first && !run.paused && !run.manual && idx < run.sg.length - 1) { const rem = s.t0 + s.d - run.t; if (rem >= 1 && rem <= 5 && s.d > 10) bip(880, 120); }
-  if (!run.paused) { run.blockSum += cur.pow; run.blockN++; }
+  // (17/12) anche nell'ultimo blocco, con il conto alla rovescia a video; bip di 0,2 s, audio risvegliato a 6 s dalla fine
+  const rem = s.t0 + s.d - run.t, ultimo = idx === run.sg.length - 1;
+  const conta = !run.paused && !run.manual && s.d > 10 && rem >= 1 && rem <= 5;
+  if (!first && !run.paused && !run.manual && s.d > 10 && rem === 6) { audioOn(); audioPausa(2500); }
+  if (!first && conta) bip(880, 200);
+  // il conto e' nella casella «Fine blocco», che diventa gialla: la pagina non si sposta
+  $('#cBlk').style.background = conta ? 'var(--warn)' : ''; $('#cBlk').style.color = conta ? '#1a1300' : '';
+  $('#lBlk').textContent = conta ? (ultimo ? 'Fine allenamento fra' : 'Cambio fra') : 'Fine blocco (mancano)';
+  $('#lBlk').style.color = conta ? '#1a1300' : '';
+  if (!first && !run.paused) { run.blockSum += cur.pow; run.blockN++; }   // (17/12) i tocchi su + e - non contano come secondi
   const frac = (run.t - s.t0) / s.d;
   const gBase = s.grade === 'g' ? +$('#grade').value : s.grade === 'm' ? run.mGrade : 1;
   const pPlan = s.free ? 0 : run.manual === 'erg' ? run.mTarget : Math.max(W_MIN, (s.lo + (s.hi - s.lo) * frac) * ftp * run.bias);
-  const fondo = s.free || pPlan <= 0.80 * (ftp || 200);
+  // (17/12) classificato sul piano, senza i tasti +/-, e con <: i blocchi all'80% (tempo) usano il limite di qualita'
+  const pBase = s.free ? 0 : run.manual === 'erg' ? run.mTarget : (s.lo + (s.hi - s.lo) * frac) * (ftp || 200);
+  const fondo = s.free || pBase < 0.80 * (ftp || 200);
   // Deriva cardiaca: due limiti separati. Nel fondo (fino all'80% FTP) e nei tratti liberi vale la FC massima del fondo;
   // nei blocchi oltre l'80% FTP (sweet spot, tempo, soglia) vale la FC massima di qualita'. Mai nel test FTP.
   // FC oltre il limite per 20 s -> un gradino in meno (3% di potenza o 0,5% di pendenza), al massimo 7, uno ogni 30 s;
@@ -667,9 +686,9 @@ function tick(first){
   const hk = fondo ? 'hf' : 'hq', hrLim = fondo ? ad.hrMax : ad.hrQ;
   if (!first && linkOk()) {
     const L = run[hk];
-    if (ad.hr && cur.hr > 0 && !run.paused && !run.w.test) {
+    if (ad.hr && !run.paused && !run.w.test) {   // (17/12) senza battito (fascia persa) i tagli si recuperano
       L.over = cur.hr > hrLim ? L.over + 1 : 0;
-      L.under = cur.hr <= hrLim - 6 ? L.under + 1 : 0;
+      L.under = !cur.hr || cur.hr <= hrLim - 6 ? L.under + 1 : 0;
       if (L.over >= 20 && run.t - L.last >= 30 && L.step < 7) { L.step++; L.last = run.t; L.max = Math.max(L.max, L.step); }
       else if (L.under >= 60 && run.t - L.last >= 60 && L.step > 0) { L.step--; L.last = run.t; }
     } else { L.over = 0; L.under = 0; }
@@ -677,7 +696,10 @@ function tick(first){
     // Cadenza: sotto 70 rpm la potenza cala in proporzione (minimo 75%), sotto 45 rpm va a meta' per ripartire.
     // Cadenza (04/12, piu leggera): sotto 70 rpm per oltre 3 s la potenza cala dell'1% al secondo, al massimo del 10%;
     // da 70 rpm in su risale dell'1%/s. Sotto 45 rpm va a meta' per ripartire (unica eccezione al pavimento dell'80%).
-    if (!ad.cad || run.paused || s.free) run.cadF = Math.min(1, run.cadF + 0.02);
+    // (17/12) dopo una sosta la potenza torna in pochi secondi (+10%/s fino al 90%); prima di aver pedalato nessun dimezzamento
+    if (cur.cad >= 45) run.pedalato = true;
+    if (!ad.cad || run.paused || s.free || !run.pedalato) run.cadF = Math.min(1, run.cadF + 0.02);
+    else if (cur.cad >= 45 && run.cadF < 0.9) run.cadF = Math.min(0.9, run.cadF + 0.1);
     else if (cur.cad < 45) run.cadF = Math.max(0.5, run.cadF - 0.08);
     else if (cur.cad < CAD_MIN) { run.cadLow = (run.cadLow || 0) + 1; if (run.cadLow > 3) run.cadF = run.cadF < 0.9 ? Math.min(0.9, run.cadF + 0.02) : Math.max(0.9, run.cadF - 0.01); }
     else run.cadF = Math.min(1, run.cadF + 0.01);
@@ -696,12 +718,33 @@ function tick(first){
   }
   $('#tLabel').textContent = s.free ? 'Pendenza (tratto libero)' : 'Potenza target';
   $('#vTarget').innerHTML = s.free ? `${(gBase + run.gradeAdj).toFixed(1).replace('.', ',')}<small> %</small>` : `${run.curTarget}<small> W</small>`;
-  $('#vTarget').style.color = s.free ? 'var(--ink)' : zoneColor(run.curTarget / ftp);
-  const p3 = powBuf.length ? Math.round(powBuf.reduce((a,b)=>a+b,0)/powBuf.length) : 0;
-  $('#vPow').innerHTML = `${p3}<small> W</small>`;
-  $('#vCad').innerHTML = `${Math.round(cur.cad)}<small> rpm${s.cad ? ' / ' + s.cad : ''}</small>`;
+  $('#vTarget').style.color = 'var(--ink)';   // il colore resta solo alla potenza: verde in target, rosso fuori (17/12)
+  const p3 = powBuf.length ? Math.round(powBuf.reduce((a,b)=>a+b.p,0)/powBuf.length) : 0;
+  // Potenza rispetto al target: verde entro ±5% (minimo ±5 W), rosso con freccia su se troppi, giu' se pochi.
+  // Neutra nei tratti liberi (test compresi), in pausa e da scollegato.
+  // (17/12) fascia di ±10 W sotto 130 W; neutra per 5 s dopo un salto di target (l'ERG si assesta);
+  // rossa solo dopo 3 s di fila fuori fascia, cosi' il colore non sfarfalla
+  const tol = run.curTarget < 130 ? 10 : Math.max(5, run.curTarget * 0.05), conTarget = !s.free && !run.paused && run.curTarget > 0 && linkOk();
+  if (run.tgtPrev != null && Math.abs(run.curTarget - run.tgtPrev) > tol) run.assesta = 5;
+  run.tgtPrev = conTarget ? run.curTarget : null;
+  if (!first && run.assesta > 0) run.assesta--;
+  const devRaw = conTarget && !run.assesta ? (p3 > run.curTarget + tol ? 1 : p3 < run.curTarget - tol ? -1 : 0) : null;
+  if (!first) run.powFuori = devRaw ? (run.powFuori || 0) + 1 : 0;
+  const dev = devRaw && run.powFuori < 3 ? 0 : devRaw;
+  $('#vPow').innerHTML = `${dev === 1 ? '&#9650;' : dev === -1 ? '&#9660;' : ''}${p3}<small> W</small>`;
+  $('#vPow').style.color = dev === null ? 'var(--ink)' : dev === 0 ? 'var(--acc)' : 'var(--bad)';
+  // cadenza come la potenza (17/12): verde entro ±5 rpm dal riferimento, rossa con freccia fuori
+  // cadenza: verde da 5 rpm sotto a 10 sopra il riferimento (sotto conta di piu' per il ginocchio), rossa dopo 3 s fuori
+  const cadR = Math.round(cur.cad), cadRaw = conTarget && !run.manual && s.cad && cadR > 0 ? (cadR > s.cad + 10 ? 1 : cadR < s.cad - 5 ? -1 : 0) : null;
+  if (!first) run.cadFuori = cadRaw ? (run.cadFuori || 0) + 1 : 0;
+  const cadDev = cadRaw && run.cadFuori < 3 ? 0 : cadRaw;
+  // (17/12) riconnessioni in seduta: rullo (anche se la seduta e' partita gia' scollegato) e fascia cardio
+  if (!first && trainer && !trainer.demo && !conn.ok && !conn.retry && trainer.riconnetti && run.t % 5 === 0) trainer.riconnetti();
+  if (!first && !hrDev && hrPerso && !hrProva && run.t % 10 === 0) { hrProva = true; entro(usaHR(hrPerso), 15000, 'tempo scaduto').catch(() => { try { hrPerso.gatt.disconnect(); } catch(_){} }).finally(() => { hrProva = false; }); }
+  $('#vCad').innerHTML = `${cadDev === 1 ? '&#9650;' : cadDev === -1 ? '&#9660;' : ''}${cadR}<small> rpm${s.cad && !run.manual ? ' / ' + s.cad : ''}</small>`;
+  $('#vCad').style.color = cadDev === null ? 'var(--ink)' : cadDev === 0 ? 'var(--acc)' : 'var(--bad)';
   $('#vHr').innerHTML = `${cur.hr || '--'}<small> bpm</small>`;
-  $('#vBlk').textContent = fmt(s.t0 + s.d - run.t);
+  $('#vBlk').textContent = conta ? String(rem) : fmt(s.t0 + s.d - run.t);
   $('#vEl').innerHTML = fmt(run.t) + (run.manual ? '' : `<small> / ${fmt(tot)}</small>`);
   $('#vBavg').innerHTML = `${run.blockN ? Math.round(run.blockSum/run.blockN) : '--'}<small> W</small>`;
   // Controllo: in ERG la potenza reale deve seguire il target. Se resta lontana per 15 s
@@ -732,8 +775,12 @@ function adj(d){
   tick(true);
 }
 $('#bPause').onclick = () => { if (!run) return; run.paused = !run.paused; $('#bPause').textContent = run.paused ? 'Riprendi' : 'Pausa'; tick(true); };
-$('#bSkip').onclick = () => { if (!run) return; const s = run.sg[run.lastIdx]; if (s) { run.t = s.t0 + s.d; tick(true); } };
-$('#bEnd').onclick = () => finish();
+// (17/12) Salta e Termina vogliono un secondo tocco entro 3 secondi
+const conferma = (b, txt, fn) => { if (b.dataset.ok) { clearTimeout(+b.dataset.ok); delete b.dataset.ok; b.textContent = b.dataset.txt; fn(); return; }
+  b.dataset.txt = b.textContent; b.textContent = txt;
+  b.dataset.ok = setTimeout(() => { delete b.dataset.ok; b.textContent = b.dataset.txt; }, 3000); };
+$('#bSkip').onclick = () => conferma($('#bSkip'), 'Tocca ancora per saltare', () => { if (!run) return; const s = run.sg[run.lastIdx]; if (s) { if (run.lastIdx === run.sg.length - 1) run.saltoFine = true; run.t = s.t0 + s.d; tick(true); } });
+$('#bEnd').onclick = () => conferma($('#bEnd'), 'Tocca ancora per terminare', () => finish());
 /* ---------- file FIT (attività: ciclismo indoor) ---------- */
 const FIT_CRC = [0x0000,0xCC01,0xD801,0x1400,0xF001,0x3C00,0x2800,0xE401,0xA001,0x6C00,0x7800,0xB401,0x5000,0x9C01,0x8801,0x4400];
 function fitCrc(bytes, crc=0){
@@ -849,8 +896,12 @@ function lastFitUi(){
   b.onclick = () => { const bin = atob(lf.b64), u = new Uint8Array(bin.length); for (let i=0;i<bin.length;i++) u[i] = bin.charCodeAt(i); saveFit(u, lf.name); };
 }
 lastFitUi();
-function finish(){
+function finish(fine){
   if (!run) return;
+  // (17/12) fine dell'allenamento: tre bip lunghi e titolo chiaro; con «Termina» solo il titolo
+  if (fine && !run.manual) { bip(1320, 600); setTimeout(() => bip(1320, 600), 900); setTimeout(() => bip(1760, 1000), 1800); try { navigator.vibrate && navigator.vibrate([400, 200, 400, 200, 800]); } catch(e){} }
+  $('#doneTit').textContent = fine ? 'Allenamento finito! Riepilogo' : 'Seduta interrotta: riepilogo';
+  $('#doneTit').style.color = fine ? 'var(--acc)' : 'var(--ink)';
   clearInterval(run.timer); setPower(0); try { wakeLock && wakeLock.release(); } catch(e){}
   const r = run.rec, P = r.map(x=>x.p), n = P.length;
   const avg = n ? P.reduce((a,b)=>a+b,0)/n : 0;
@@ -859,7 +910,8 @@ function finish(){
   const best20 = bestN(1200), best12 = bestN(720), best1 = bestN(60);   // test RPO 1-12: FTP = miglior 12 minuti - 5% del miglior minuto
   const ftpTest = Math.round(best12 - 0.05*best1);
   const hrs = r.map(x=>x.h).filter(Boolean), hr = hrs.length ? hrs.reduce((a,b)=>a+b,0)/hrs.length : 0;
-  const isTest = run.w.test && best12 > 0;
+  const s12 = run.sg.find(x => x.free && x.d >= 700);   // (17/12) FTP proposta solo se i 12 minuti sono stati completati
+  const isTest = run.w.test && best12 > 0 && !!s12 && run.t >= s12.t0 + s12.d;
   const rows = [['Durata', fmt(n)], ['Potenza media', Math.round(avg)+' W'], ['Potenza normalizzata', np ? Math.round(np)+' W' : 'n/d'], ['Cardio medio', hr ? Math.round(hr)+' bpm' : 'n/d'], ['Miglior 20 minuti', best20 ? Math.round(best20)+' W' : 'n/d']];
   if (run.hf.max) rows.push(['Riduzione massima per deriva cardiaca nel fondo', '-' + Math.min(20, 3*run.hf.max) + '% (FC oltre ' + ad.hrMax + ' bpm)']);
   if (run.hq.max) rows.push(['Riduzione massima per FC nei blocchi di qualità', '-' + Math.min(20, 3*run.hq.max) + '% (FC oltre ' + ad.hrQ + ' bpm)']);
