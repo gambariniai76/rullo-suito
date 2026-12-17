@@ -83,6 +83,7 @@ table{width:100%;border-collapse:collapse;font-size:15px}td,th{padding:8px;borde
         <label class="row"><input id="adCad" type="checkbox"> ERG tiene la cadenza (cala un po' sotto 70 rpm)<input id="cadid" type="hidden"></label>
         <label class="row"><input id="adHr" type="checkbox"> Limita la deriva cardiaca, FC massima nel fondo <input id="hrmax" type="number" min="100" max="190" style="width:80px"> bpm, nei blocchi oltre l'80% FTP <input id="hrq" type="number" min="100" max="200" style="width:80px"> bpm</label>
         <label class="row"><input id="adBip" type="checkbox"> Bip negli ultimi 5 secondi di ogni step</label>
+        <label class="row"><input id="adVoce" type="checkbox"> Annunci a voce (prossimo blocco, FC alta, scollegamenti, fine)</label>
         <label class="row">Carica .zwo <input id="zwo" type="file" accept=".zwo,.xml"></label>
       </div>
       <div class="row" style="margin-top:10px">
@@ -279,6 +280,19 @@ $('#adCad').onchange = () => { ad.cad = $('#adCad').checked; store.set('adcad', 
 $('#adHr').onchange = () => { ad.hr = $('#adHr').checked; store.set('adhr', ad.hr); };
 $('#hrmax').onchange = () => { const v = +$('#hrmax').value; if (v >= 100 && v <= 190) { ad.hrMax = v; store.set('hrmax', v); } };
 ad.bip = store.get('adbip', true); $('#adBip').checked = ad.bip;
+/* (17/12) annunci a voce con la sintesi vocale del sistema; spenti all'inizio, da provare sul tablet */
+ad.voce = store.get('advoce', false); $('#adVoce').checked = ad.voce;
+$('#adVoce').onchange = () => { ad.voce = $('#adVoce').checked; store.set('advoce', ad.voce); if (ad.voce) parla('Annunci a voce attivi'); };
+function parla(txt){
+  if (!ad.voce || !window.speechSynthesis) return;
+  try { const u = new SpeechSynthesisUtterance(txt); u.lang = 'it-IT';
+    const v = speechSynthesis.getVoices().find(x => /^it/i.test(x.lang)); if (v) u.voice = v;
+    speechSynthesis.cancel(); speechSynthesis.speak(u); } catch(e){}
+}
+const durVoce = d => { d = Math.round(d); const m = Math.floor(d / 60), s = d % 60;
+  return m ? (m === 1 ? 'un minuto' : m + ' minuti') + (s ? ' e ' + s + ' secondi' : '') : s + ' secondi'; };
+const nomeVoce = s => { const r = /\((\d+)\/(\d+)\)/.exec(s.msg || ''), n = String(s.msg || '').replace(/\s*\(\d+\/\d+\)/, '').split(':')[0].trim();
+  return (n || (s.free ? 'tratto libero' : 'blocco')) + (r ? ', ripetuta ' + r[1] + ' di ' + r[2] : ''); };
 $('#adBip').onchange = () => { ad.bip = $('#adBip').checked; store.set('adbip', ad.bip); if (ad.bip) bip(880, 120); };
 /* bip con Web Audio: l'audio si sblocca solo dopo un tocco, quindi si attiva su "Avvia" (o sulla casella) */
 /* l'audio resta acceso solo per la durata del bip: un canale audio sempre aperto (per esempio verso una cassa
@@ -494,7 +508,7 @@ function preparaRullo(dev){
     };
     dev.addEventListener('gattserverdisconnected', () => {
       if (trainer && trainer.dev !== dev) return;   // un vecchio rullo sostituito da un nuovo collegamento
-      if (conn.ok && run) { bip(440, 700); setTimeout(() => bip(330, 900), 900); }   // (17/12) avviso sonoro: rullo perso
+      if (conn.ok && run) { bip(440, 700); setTimeout(() => bip(330, 900), 900); setTimeout(() => parla('Rullo scollegato'), 2000); }   // (17/12) avviso sonoro: rullo perso
       if (conn.ok) { conn.ok = false; conn.drops++; conn.downSince = Date.now(); conn.log.push({t: run ? run.t : null, cad: Math.round(cur.cad), pow: Math.round(cur.pow)}); console.log('[collegamento] rullo scollegato alle', ora()); }
       cpQueue.forEach(x => x.res()); cpQueue = [];
       cur.pow = 0; cur.cad = 0; cur.spd = 0; powBuf = [];   // niente valori vecchi ripetuti nel file mentre manca il rullo
@@ -524,7 +538,7 @@ async function usaHR(dev){
   hrDev = dev; store.set('devH', dev.id); $('#dH').classList.add('on'); $('#sH').textContent = dev.name || 'Cardio collegato';
   if (prontiHR.has(dev)) return;
   prontiHR.add(dev);
-  dev.addEventListener('gattserverdisconnected', () => { if (hrDev !== dev) return; hrDev = null; hrPerso = dev; cur.hr = 0; if (run) bip(440, 500);   // (17/12) niente battito congelato
+  dev.addEventListener('gattserverdisconnected', () => { if (hrDev !== dev) return; hrDev = null; hrPerso = dev; cur.hr = 0; if (run) { bip(440, 500); setTimeout(() => parla('Fascia cardio persa'), 800); }   // (17/12) niente battito congelato
   $('#dH').classList.remove('on'); $('#sH').textContent = 'Cardio scollegato'; });
 }
 async function connectHR(){
@@ -676,6 +690,11 @@ function tick(first){
   const conta = !run.paused && !run.manual && s.d > 10 && rem >= 1 && rem <= 5;
   if (!first && !run.paused && !run.manual && s.d > 10 && rem === 6) { audioOn(); audioPausa(2500); }
   if (!first && conta) bip(880, 200);
+  if (!first && !run.paused && !run.manual && rem === 10 && s.d > 30) {
+    const nx = run.sg[idx+1];
+    if (!nx) parla('Fra dieci secondi, fine allenamento');
+    else if (nx.d > 30) parla('Fra dieci secondi: ' + nomeVoce(nx) + ', ' + (nx.free ? '' : Math.round(nx.lo*ftp) + ' watt, ') + 'per ' + durVoce(nx.d));
+  }
   // il conto e' nella casella «Fine blocco», che diventa gialla: la pagina non si sposta
   $('#cBlk').className = 'card m' + (conta ? ' at' : '');
   $('#lBlk').textContent = conta ? (ultimo ? 'Fine allenamento fra' : 'Cambio fra') : 'Fine blocco (mancano)';
@@ -696,7 +715,7 @@ function tick(first){
     if (ad.hr && !run.paused && !run.w.test) {   // (17/12) senza battito (fascia persa) i tagli si recuperano
       L.over = cur.hr > hrLim ? L.over + 1 : 0;
       L.under = !cur.hr || cur.hr <= hrLim - 6 ? L.under + 1 : 0;
-      if (L.over >= 20 && run.t - L.last >= 30 && L.step < 7) { L.step++; L.last = run.t; L.max = Math.max(L.max, L.step); }
+      if (L.over >= 20 && run.t - L.last >= 30 && L.step < 7) { L.step++; L.last = run.t; L.max = Math.max(L.max, L.step); parla('Frequenza cardiaca alta, ' + (s.free ? 'pendenza' : 'potenza') + ' ridotta'); }
       else if (L.under >= 60 && run.t - L.last >= 60 && L.step > 0) { L.step--; L.last = run.t; }
     } else { L.over = 0; L.under = 0; }
     if (!ad.hr || run.w.test) { run.hf.step = 0; run.hq.step = 0; }
@@ -916,7 +935,7 @@ lastFitUi();
 function finish(fine){
   if (!run) return;
   // (17/12) fine dell'allenamento: tre bip lunghi e titolo chiaro; con «Termina» solo il titolo
-  if (fine && !run.manual) { bip(1320, 600); setTimeout(() => bip(1320, 600), 900); setTimeout(() => bip(1760, 1000), 1800); try { navigator.vibrate && navigator.vibrate([400, 200, 400, 200, 800]); } catch(e){} }
+  if (fine && !run.manual) { bip(1320, 600); setTimeout(() => bip(1320, 600), 900); setTimeout(() => bip(1760, 1000), 1800); setTimeout(() => parla('Allenamento finito'), 3000); try { navigator.vibrate && navigator.vibrate([400, 200, 400, 200, 800]); } catch(e){} }
   $('#doneTit').textContent = fine ? 'Allenamento finito! Riepilogo' : 'Seduta interrotta: riepilogo';
   $('#doneTit').style.color = fine ? 'var(--acc)' : 'var(--ink)';
   clearInterval(run.timer); setPower(0); try { wakeLock && wakeLock.release(); } catch(e){}
