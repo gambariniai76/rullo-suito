@@ -178,8 +178,9 @@ const fondiUltimoRiposo = blocks => {
 };
 const sess = (name, desc, blocks, test) => ({name, desc, blocks: fondiUltimoRiposo(tetto(blocks)), test:!!test});
 const LIB = [
-  sess("Test FTP Carmichael 8+8 a pendenza fissa", 'Riscaldamento in ERG, poi due sforzi di 8 minuti al massimo sostenibile a pendenza fissa (scegli la pendenza qui sopra), con 10 minuti facili in mezzo: regoli lo sforzo con i rapporti. FTP = 90% della potenza media del migliore dei due.',
-    [W(720), ...[1,2,3].flatMap(k => [F(1,`Attivazione ${k}/3: 1 minuto deciso a sensazione, cadenza 100+`,'g'), S(1,0.5,90,'Recupero')]), S(5,0.55,90,'Recupero prima del test'), F(8,'TEST 1: 8 minuti al massimo sostenibile. Parti controllato', 'g'), S(10,0.5,90,'Recupero: 10 minuti facili'), F(8,'TEST 2: 8 minuti al massimo sostenibile. Prova a fare meglio del primo', 'g'), S(5,0.5,90,'Recupero'), C(300)], true),
+  // test RPO 1-12 (Brambilla e Gotti, Universita' di Milano; scelto il 17/12 al posto del Carmichael 8+8)
+  sess("Test FTP RPO 1-12 a pendenza fissa", 'Riscaldamento in ERG e tre accelerazioni di 15 secondi, poi 1 minuto al massimo, 20 minuti facili e 12 minuti al massimo sostenibile, a pendenza fissa (scegli la pendenza qui sopra): regoli lo sforzo con i rapporti. Il minuto seduto e agile, forte ma senza scatti e mai in piedi. Nei 12 minuti parti intorno alla FTP attuale e alza solo negli ultimi 3-4. FTP = miglior 12 minuti meno il 5% del miglior minuto.',
+    [W(600), ...[1,2,3].flatMap(k => [F(0.25,`Accelerazione ${k}/3: 15 secondi agili, cadenza 110+`,'g'), S(k < 3 ? 1.75 : 2,0.5,90,k < 3 ? 'Recupero' : 'Recupero prima del minuto')]), F(1,'MINUTO AL MASSIMO: seduto e agile, forte ma senza scatti, mai in piedi','g'), S(20,0.58,90,'Recupero: 20 minuti facili'), F(12,'12 MINUTI AL MASSIMO: parti intorno alla FTP, alza solo negli ultimi 3-4 minuti','g'), C(600)], true),
   sess("Recupero attivo 40'", 'Pedalata leggera sotto il 55% FTP.', [W(300), S(30,0.52,90,'Pedalata sciolta'), C(300)]),
   ...[45,60,75,90].map(m => sess(`Fondo Z2 ${m}'`, `Fondo aerobico ${alPct(0.68)} FTP.`, [W(480), S(m-13,0.68,88,'Fondo Z2: devi riuscire a parlare'), C(300)])),
   sess("Fondo 75' con 3x5' tempo", `Fondo con 3 tratti da 5 minuti ${alPct(0.80)}.`, [W(480), I(3,300,0.80,300,0.66,90,'Tempo: deciso ma controllato'), S(32,0.68,88,'Fondo Z2'), C(300)]),
@@ -855,15 +856,16 @@ function finish(){
   const avg = n ? P.reduce((a,b)=>a+b,0)/n : 0;
   let np = 0; if (n >= 30) { const roll = []; for (let i=29;i<n;i++){ let s=0; for (let j=i-29;j<=i;j++) s+=P[j]; roll.push(s/30); } np = Math.pow(roll.reduce((a,v)=>a+v**4,0)/roll.length, 0.25); }
   const bestN = w => { let b = 0; if (n >= w) { let s = 0; for (let i=0;i<n;i++){ s += P[i]; if (i >= w) s -= P[i-w]; if (i >= w-1) b = Math.max(b, s/w); } } return b; };
-  const best20 = bestN(1200), best8 = bestN(480);   // test Carmichael 8+8: FTP = 90% del miglior 8 minuti
+  const best20 = bestN(1200), best12 = bestN(720), best1 = bestN(60);   // test RPO 1-12: FTP = miglior 12 minuti - 5% del miglior minuto
+  const ftpTest = Math.round(best12 - 0.05*best1);
   const hrs = r.map(x=>x.h).filter(Boolean), hr = hrs.length ? hrs.reduce((a,b)=>a+b,0)/hrs.length : 0;
-  const isTest = run.w.test && best8 > 0;
+  const isTest = run.w.test && best12 > 0;
   const rows = [['Durata', fmt(n)], ['Potenza media', Math.round(avg)+' W'], ['Potenza normalizzata', np ? Math.round(np)+' W' : 'n/d'], ['Cardio medio', hr ? Math.round(hr)+' bpm' : 'n/d'], ['Miglior 20 minuti', best20 ? Math.round(best20)+' W' : 'n/d']];
   if (run.hf.max) rows.push(['Riduzione massima per deriva cardiaca nel fondo', '-' + Math.min(20, 3*run.hf.max) + '% (FC oltre ' + ad.hrMax + ' bpm)']);
   if (run.hq.max) rows.push(['Riduzione massima per FC nei blocchi di qualità', '-' + Math.min(20, 3*run.hq.max) + '% (FC oltre ' + ad.hrQ + ' bpm)']);
   if (trainer && !trainer.demo) rows.push(['Controllo del rullo', ctl.altri ? `${ctl.altri} comandi da un altro dispositivo` : ctl.status && ctl.conferme ? `solo Rullo Suito (${ctl.conferme} comandi confermati dal rullo)` : 'nessun comando altrui segnalato']);
   if (trainer && !trainer.demo) { const giu = conn.downTot + (conn.downSince ? Date.now() - conn.downSince : 0); rows.push(['Collegamento del rullo', conn.drops ? (conn.log.filter(x => x.t != null).map(x => `al ${fmt(x.t)} (${x.cad ? 'pedalavi a ' + x.cad + ' rpm, ' + x.pow + ' W' : 'pedali fermi'})`).join(', ') + ': ') + `${conn.drops} ${conn.drops === 1 ? "scollegamento" : "scollegamenti"}, ${fmt(giu / 1000)} senza collegamento` : 'stabile, nessuno scollegamento']); }
-  if (isTest) { rows.push(['Miglior 8 minuti', Math.round(best8)+' W']); rows.push(['FTP rulli (90% del miglior 8 minuti)', Math.round(best8*0.90)+' W']); }
+  if (isTest) { rows.push(['Miglior minuto', Math.round(best1)+' W']); rows.push(['Miglior 12 minuti', Math.round(best12)+' W']); rows.push(['FTP rulli (12 minuti meno il 5% del minuto)', ftpTest+' W']); }
   if (n >= 60) store.set('lastsum', {quando: new Date(r[0].ts).toLocaleString('it-IT', {day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit'}), nome: run.manual ? 'modalità manuale' : run.w.name, rows});
   $('#sum').innerHTML = rows.map(([a,b])=>`<tr><td>${a}</td><td class="n">${b}</td></tr>`).join('');
   $('#bSaveFtp').classList.toggle('hide', !isTest);
@@ -885,7 +887,7 @@ function finish(){
     $('#fitMsg').textContent = `File pronto: ${name}. Scegli fatica e sensazione prima di scaricarlo: entrano nel file e Garmin Connect le mostra come quelle dell'orologio. Il file resta salvato su questo dispositivo finché non fai la prossima seduta.`;
     $('#bFit').onclick = () => { saveFit(bytes, name); $('#bFit').textContent = 'Scaricato: ' + name; };
   } else { $('#bFit').classList.add('hide'); $('#feel').classList.add('hide'); $('#fitMsg').textContent = 'Seduta troppo breve (meno di un minuto): nessun file.'; }
-  $('#bSaveFtp').onclick = () => { ftp = Math.round(best8*0.90); store.set('ftp', ftp); $('#ftp').value = ftp; $('#bSaveFtp').textContent = 'Salvata: ' + ftp + ' W'; };
+  $('#bSaveFtp').onclick = () => { ftp = ftpTest; store.set('ftp', ftp); $('#ftp').value = ftp; $('#bSaveFtp').textContent = 'Salvata: ' + ftp + ' W'; };
   run = null;
   $('#ride').classList.add('hide'); $('#done').classList.remove('hide');
 }
